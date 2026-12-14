@@ -38,6 +38,7 @@ export interface TaskWorkspaceContentProps {
   readonly workspace: TaskWorkspacePresentation;
   readonly externalError: string | null;
   readonly isSaving: boolean;
+  readonly isReadOnly: boolean;
   readonly recurrenceSeries: RecurrenceSeries | null;
   readonly onDraftChange: (draft: TaskDraft) => void;
   readonly onSave: (command: TaskCommand) => Promise<boolean>;
@@ -145,6 +146,7 @@ export function TaskWorkspaceContent({
   workspace,
   externalError,
   isSaving,
+  isReadOnly,
   recurrenceSeries,
   onDraftChange,
   onSave,
@@ -163,6 +165,7 @@ export function TaskWorkspaceContent({
         draft={workspace.draft}
         externalError={externalError}
         isSaving={isSaving}
+        isReadOnly={isReadOnly}
         onDraftChange={onDraftChange}
         onCancel={onClose}
         onSave={onSave}
@@ -176,6 +179,7 @@ export interface TaskWorkspaceActionsProps {
   readonly formId: string;
   readonly workspace: TaskWorkspacePresentation;
   readonly isSaving: boolean;
+  readonly isReadOnly: boolean;
   readonly onDelete: (task: Task) => void;
   readonly onToggleComplete: (task: Task) => Promise<boolean>;
   readonly onClose: () => void;
@@ -186,11 +190,22 @@ export function TaskWorkspaceActions({
   formId,
   workspace,
   isSaving,
+  isReadOnly,
   onDelete,
   onToggleComplete,
   onClose,
 }: TaskWorkspaceActionsProps): React.ReactElement {
   const task = workspaceTask(workspace);
+
+  if (isReadOnly) {
+    return (
+      <div className={["jig-task-workspace-actions", className].join(" ")}>
+        <div className="jig-task-workspace-primary-actions">
+          <Button type="button" label="Close" variant="secondary" onClick={onClose} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={["jig-task-workspace-actions", className].join(" ")}>

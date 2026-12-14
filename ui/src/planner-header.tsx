@@ -24,6 +24,7 @@ export interface PlannerHeaderProps {
   readonly onToday: () => void;
   readonly onNextWeek: () => void;
   readonly onAdd: () => void;
+  readonly isTaskEditingReady: boolean;
   readonly onNavigate: (destination: Destination) => void;
 }
 
@@ -67,6 +68,7 @@ export function TemporalNavigator({
   weekLabel,
   canGoPrevious,
   compact = false,
+  heading,
   onPreviousWeek,
   onToday,
   onNextWeek,
@@ -78,7 +80,7 @@ export function TemporalNavigator({
     | "onPreviousWeek"
     | "onToday"
     | "onNextWeek"
-  > & { readonly compact?: boolean }
+  > & { readonly compact?: boolean; readonly heading?: ReactNode }
 >): React.ReactElement {
   return (
     <div className="jig-header-temporal">
@@ -91,7 +93,14 @@ export function TemporalNavigator({
         isDisabled={!canGoPrevious}
         onClick={onPreviousWeek}
       />
-      <strong className="jig-header-week-range">{weekLabel}</strong>
+      {heading === undefined ? (
+        <strong className="jig-header-week-range">{weekLabel}</strong>
+      ) : (
+        <div className="jig-header-week-stack">
+          {heading}
+          <strong className="jig-header-week-range">{weekLabel}</strong>
+        </div>
+      )}
       <IconButton
         label="Next horizon"
         icon={<Icon icon="chevronRight" color="inherit" />}

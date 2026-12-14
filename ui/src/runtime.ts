@@ -65,6 +65,14 @@ export const triggerSync: typeof webRuntime.triggerSync =
         )
       : webRuntime.triggerSync(...args);
 
+export function requiresInitialSynchronizationGate(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
+export function supportsPlannerPullToSync(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
 
 export function usesNativeReminderDelivery(): boolean {
   return Capacitor.isNativePlatform();

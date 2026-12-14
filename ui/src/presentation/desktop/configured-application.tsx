@@ -13,6 +13,8 @@ export function DesktopConfiguredApplication(
 ): React.ReactElement {
   const {
     content,
+    isReconciling,
+    isReadOnly,
     planner,
     durableFeedback,
     transientFeedback,
@@ -42,6 +44,7 @@ export function DesktopConfiguredApplication(
           className={[
             "jig-content",
             "jig-content-configured",
+            isReconciling ? "jig-content-reconciling" : "",
             props.destination === "planner"
               ? "jig-content-configured-planner"
               : "",
@@ -67,6 +70,7 @@ export function DesktopConfiguredApplication(
             workspace={props.destination === "settings" ? null : workspace}
             externalError={componentProps.externalError}
             isSaving={componentProps.isSaving}
+            isReadOnly={isReadOnly}
             recurrenceSeries={componentProps.recurrenceSeries}
             onDraftChange={componentProps.onDraftChange}
             onSave={componentProps.onSave}

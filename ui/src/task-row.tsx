@@ -22,6 +22,8 @@ interface TaskRowBaseProps {
 }
 
 export interface TaskRowProps extends TaskRowBaseProps {
+  readonly isReadOnly?: boolean | undefined;
+  readonly showDragHandle?: boolean | undefined;
   readonly isSelected?: boolean | undefined;
   readonly rowRef?: Ref<HTMLLIElement> | undefined;
   readonly dragHandleRef?: Ref<HTMLSpanElement> | undefined;
@@ -140,12 +142,14 @@ function TaskMetadata({
 interface TaskCompletionControlProps {
   readonly task: Task;
   readonly completed: boolean;
+  readonly isReadOnly: boolean;
   readonly onToggleComplete: () => void;
 }
 
 function TaskCompletionControl({
   task,
   completed,
+  isReadOnly,
   onToggleComplete,
 }: TaskCompletionControlProps): React.ReactElement {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -162,7 +166,7 @@ function TaskCompletionControl({
         // smallest Jig-owned semantic fallback: it retains Astryx's checkbox
         // and native input semantics while forwarding only otherwise-empty
         // 48px target space through the component's public input ref.
-        if (event.target === event.currentTarget) {
+        if (!isReadOnly && event.target === event.currentTarget) {
           inputRef.current?.click();
         }
         event.stopPropagation();
@@ -177,6 +181,7 @@ function TaskCompletionControl({
         }
         isLabelHidden
         value={completed}
+        isReadOnly={isReadOnly}
         onChange={onToggleComplete}
       />
     </span>
@@ -208,6 +213,7 @@ function priorityMenuItems(
 
 export interface TaskActionMenuProps {
   readonly task: Task;
+  readonly isDisabled?: boolean | undefined;
   readonly onEdit?: (() => void) | undefined;
   readonly onToggleComplete?: (() => void) | undefined;
   readonly onSetPriority?: ((priority: Priority) => void) | undefined;
@@ -290,6 +296,7 @@ export function TaskActionMenu(
           isIconOnly: true,
           variant: "ghost",
           className: "jig-task-menu-trigger",
+          isDisabled: props.isDisabled ?? false,
         }}
         items={items}
         placement="below"
@@ -304,6 +311,7 @@ interface TaskCardPresentationProps {
   readonly recurrenceSeries: RecurrenceSeries | null;
   readonly now: Date;
   readonly showDragHandle: boolean;
+  readonly isReadOnly: boolean;
   readonly isSelected: boolean;
   readonly rowRef?: Ref<HTMLLIElement> | undefined;
   readonly dragHandleRef?: Ref<HTMLSpanElement> | undefined;
@@ -347,12 +355,13 @@ function TaskCardPresentation(
         >
           {props.showDragHandle ? (
             <span
-              {...(props.dragHandleRef === undefined
+              {...(props.isReadOnly || props.dragHandleRef === undefined
                 ? {}
                 : { ref: props.dragHandleRef })}
               className="jig-task-drag-handle"
               role="button"
-              tabIndex={0}
+              tabIndex={props.isReadOnly ? -1 : 0}
+              aria-disabled={props.isReadOnly}
               aria-label={`Move ${props.task.title}`}
               onClick={(event: React.MouseEvent<HTMLSpanElement>) =>
                 event.stopPropagation()}
@@ -363,6 +372,7 @@ function TaskCardPresentation(
           <TaskCompletionControl
             task={props.task}
             completed={completed}
+            isReadOnly={props.isReadOnly}
             onToggleComplete={props.onToggleComplete}
           />
         </span>
@@ -414,6 +424,7 @@ function TaskCardPresentation(
       endContent={
         <TaskActionMenu
           task={props.task}
+          isDisabled={props.isReadOnly}
           onEdit={props.onEdit}
           onToggleComplete={props.onToggleComplete}
           onSetPriority={props.onSetPriority}
@@ -444,6 +455,7 @@ export function TaskDragOverlayCard({
         recurrenceSeries={recurrenceSeries}
         now={now}
         showDragHandle
+        isReadOnly={false}
         isSelected={false}
         isDragging={false}
         onToggleComplete={() => undefined}
@@ -467,7 +479,8 @@ export function TaskRow(props: TaskRowProps): React.ReactElement {
         ? {}
         : { dragHandleRef: props.dragHandleRef })}
       isDragging={props.isDragging ?? false}
-      showDragHandle={props.dragHandleRef !== undefined}
+      isReadOnly={props.isReadOnly ?? false}
+      showDragHandle={props.showDragHandle ?? props.dragHandleRef !== undefined}
       {...(props.onSelect === undefined ? {} : { onSelect: props.onSelect })}
       onToggleComplete={props.onToggleComplete}
       onEdit={props.onEdit}

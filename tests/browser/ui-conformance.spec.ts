@@ -708,6 +708,77 @@ test("retains governed synchronization-attention evidence without exposing techn
   await expect(page.locator(".jig-attention-banner")).toHaveCount(0);
 });
 
+test("desktop keeps cards visible and read-only during observed remote reconciliation", async ({ page }) => {
+  const today = await browserCivilDate(page);
+  await createTask(page, "Remote reconciliation card", today);
+  for (let index = 0; index < 8; index += 1) {
+    await apiCommand(page, {
+      type: "create",
+      title: `Scroll evidence ${index}`,
+      scheduled_date: today,
+      priority: "NORMAL",
+      context: null,
+      reference: null,
+      note: null,
+      reminder_time: null,
+    });
+  }
+  await page.reload();
+  await expect(page.getByText("Remote reconciliation card", { exact: true })).toBeVisible();
+
+  let remoteActive = true;
+  await page.route("**/api/v1/diagnostics", async (route) => {
+    const response = await route.fetch();
+    const diagnostics = await response.json();
+    diagnostics.synchronization = {
+      ...diagnostics.synchronization,
+      phase: remoteActive ? "adopt-remote" : "idle",
+      lineage: remoteActive ? "remote-ahead" : "equal",
+      reason: null,
+    };
+    await route.fulfill({ response, json: diagnostics });
+  });
+
+  await expect(page.getByRole("button", { name: "Reconciling" })).toBeVisible({ timeout: 8_000 });
+  await expect(page.locator(".jig-status-loader")).toBeVisible();
+  await expect(page.getByText("Remote reconciliation card", { exact: true })).toBeVisible();
+  await expect(page.locator(".jig-content-reconciling .jig-task-card")).toHaveCount(9);
+  expect(await page.locator(".jig-task-card").first().evaluate((card) =>
+    getComputedStyle(card, "::after").animationName,
+  )).toBe("jig-card-reconciling");
+  expect(await page.locator(".jig-task-card").first().evaluate((card) =>
+    getComputedStyle(card).boxShadow,
+  )).not.toContain("inset");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await waitForResponsiveHeader(page, 390);
+  expect(await page.locator(".jig-planner-surface").evaluate((planner) =>
+    getComputedStyle(planner, "::before").animationName,
+  )).toBe("none");
+  const scrollOwner = applicationScrollOwner(page);
+  await scrollOwner.evaluate((element) => { element.scrollTop = 200; });
+  expect(await scrollOwner.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await scrollOwner.evaluate((element) => { element.scrollTop = 0; });
+  await page.getByText("Remote reconciliation card", { exact: true }).click();
+  const narrowWorkspace = page.getByRole("dialog", { name: "Remote reconciliation card" });
+  await expect(narrowWorkspace.getByLabel("Title")).toHaveAttribute("readonly", "");
+  await expect(narrowWorkspace.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await narrowWorkspace.getByRole("button", { name: "Close", exact: true }).last().click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByRole("checkbox", { name: "Complete Remote reconciliation card" })).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("button", { name: "Add task", exact: true })).toBeDisabled();
+  await page.getByText("Remote reconciliation card", { exact: true }).click();
+  const desktopWorkspace = page.getByRole("dialog", { name: "Remote reconciliation card" });
+  await expect(desktopWorkspace.getByLabel("Title")).toHaveAttribute("readonly", "");
+  await expect(desktopWorkspace.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await desktopWorkspace.getByRole("button", { name: "Close", exact: true }).last().click();
+
+  await createTask(page, "Adopted remote card", today);
+  remoteActive = false;
+  await expect(page.getByText("Adopted remote card", { exact: true })).toBeVisible({ timeout: 8_000 });
+  await expect(page.getByRole("button", { name: "Add task", exact: true })).toBeEnabled();
+  await expect(page.locator(".jig-content-reconciling")).toHaveCount(0);
+});
+
 test("temporal group stays page-centered in one row and navigation has no selected-day state", async ({
   page,
 }) => {
@@ -1260,7 +1331,7 @@ test("selecting another Task retargets the open editable workspace", async ({ pa
   await expect(second.getByLabel("Title")).toHaveValue("Retarget second");
 });
 
-test("desktop header stays compact while narrow header uses sticky destination-specific rows", async ({
+test("desktop and narrow headers stay compact with sticky destination controls", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -1338,7 +1409,23 @@ test("desktop header stays compact while narrow header uses sticky destination-s
     await expect(page.locator(".jig-header-mobile-temporal-row")).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Add task", exact: true })).toBeVisible();
     const narrowPlannerHeight = await headerHeight(page);
-    expect(narrowPlannerHeight).toBeGreaterThan(narrowSettingsHeight);
+    if (width <= 370) {
+      expectNear(narrowPlannerHeight, narrowSettingsHeight + 52, 1);
+    } else {
+      expectNear(narrowPlannerHeight, narrowSettingsHeight, 1);
+    }
+    const temporalBounds = await page.locator(".jig-header-mobile-temporal-row").evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, scroll: element.scrollWidth, client: element.clientWidth };
+    });
+    expect(temporalBounds.left).toBeGreaterThanOrEqual(0);
+    expect(temporalBounds.right).toBeLessThanOrEqual(width + 1);
+    expect(temporalBounds.scroll).toBeLessThanOrEqual(temporalBounds.client + 1);
+    const rangeBounds = await page.locator(".jig-header-week-range").evaluate((element) => ({
+      scroll: element.scrollWidth,
+      client: element.clientWidth,
+    }));
+    expect(rangeBounds.scroll).toBeLessThanOrEqual(rangeBounds.client + 1);
   }
 });
 
@@ -1451,9 +1538,17 @@ test("mobile interaction inventory meets the governed geometry and expanded-form
       throw new Error("Mobile Planner header geometry unavailable");
     }
     expect(applicationRow.height).toBeGreaterThanOrEqual(52);
-    expect(applicationRow.height).toBeLessThanOrEqual(56);
+    expect(applicationRow.height).toBeLessThanOrEqual(width <= 370 ? 104 : 56);
     expect(temporalRow.height).toBeGreaterThanOrEqual(52);
     expect(temporalRow.height).toBeLessThanOrEqual(56);
+
+    const todayHeader = await page.locator(".jig-week-column-today .jig-week-column-header").boundingBox();
+    const firstTodayCard = await page.locator(".jig-week-column-today .jig-task-card").first().boundingBox();
+    expect(todayHeader).not.toBeNull();
+    expect(firstTodayCard).not.toBeNull();
+    if (todayHeader !== null && firstTodayCard !== null) {
+      expect(firstTodayCard.y - (todayHeader.y + todayHeader.height)).toBeGreaterThanOrEqual(3.5);
+    }
 
     await expectTarget(
       page.getByRole("button", { name: "Planner home", exact: true }),

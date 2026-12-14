@@ -373,6 +373,54 @@ afterEach(async () => {
 });
 
 describe("Android Git smart-HTTP feasibility", () => {
+  it("reuses one pack read while validating a complete fetched snapshot", async () => {
+    const { remoteUrl } = await fixture();
+    const seed = join(root ?? "", "seed");
+    const tasks = Array.from({ length: 24 }, (_, index) =>
+      task(
+        `018f47f0-7b5c-7d4d-8e2b-${index.toString(16).padStart(12, "0")}`,
+        `Packed Task ${index}`,
+        index,
+      ),
+    );
+    await writeSnapshot(seed, serializeSnapshot(tasks, DATASET_ID));
+    await runGit(seed, ["add", "tasks"]);
+    await runGit(seed, ["commit", "-m", "Add packed Jig Tasks"]);
+    await runGit(seed, ["push", "origin", "jig-data"]);
+
+    const httpPort = server?.port;
+    if (httpPort === undefined) {
+      throw new Error("Fixture HTTP server did not start");
+    }
+    const { port } = fakeFilesystem();
+    let packReads = 0;
+    const effects: AndroidGitEffects = {
+      fs: createAndroidGitFilesystem({
+        ...port,
+        readFile: async (options) => {
+          if (options.path.endsWith(".pack")) packReads += 1;
+          return port.readFile(options);
+        },
+      }),
+      http: createAndroidGitHttpClient(nativeHttpFor(httpPort)),
+      dir: ANDROID_GIT_WORKTREE,
+    };
+    await cloneAndroidPortableRepository(
+      effects,
+      remoteUrl,
+      async () => PASSWORD,
+    );
+    const head = await androidPortableHead(effects);
+    packReads = 0;
+    const snapshot = await readAndroidSnapshotAtOid(
+      effects,
+      head,
+      DATASET_ID,
+    );
+    expect(snapshot.tasks).toStrictEqual(tasks);
+    expect(packReads).toBeLessThanOrEqual(2);
+  });
+
   it("clones, commits, pushes, restarts and fetches through the selected adapter without touching unrelated content", async () => {
     const { remote, remoteUrl } = await fixture();
     const port = server?.port;

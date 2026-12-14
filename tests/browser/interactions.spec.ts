@@ -33,13 +33,17 @@ function activeWeek(page: Page): Locator {
 
 async function taskCard(page: Page, title: string) {
   return activeWeek(page)
-    .getByText(title, { exact: true })
-    .locator("xpath=ancestor::li[contains(@class,'jig-task-card')][1]");
+    .locator(".jig-task-card-list > li.jig-task-card:not([aria-hidden])")
+    .filter({ has: page.getByText(title, { exact: true }) });
 }
 
 async function dragHandle(page: Page, title: string): Promise<Locator> {
+  await waitForPlannerMotionToSettle(page);
   const card = await taskCard(page, title);
-  return card.getByLabel(`Move ${title}`, { exact: true });
+  const handle = card.getByLabel(`Move ${title}`, { exact: true });
+  await expect(handle).toBeVisible();
+  await expect(handle).toHaveAttribute("aria-disabled", "false");
+  return handle;
 }
 
 function dateDropZone(page: Page, date: string): Locator {
@@ -842,11 +846,11 @@ test("desktop drag projects one measured card footprint without pre-release muta
   );
   await page.reload();
 
+  const source = await dragHandle(page, "Gap source");
   const sourceCard = await taskCard(page, "Gap source");
   const sourceHeight = await sourceCard.evaluate(
     (element) => element.getBoundingClientRect().height,
   );
-  const source = await dragHandle(page, "Gap source");
   const sourceBox = await source.boundingBox();
   if (sourceBox === null) {
     throw new Error("Gap drag source geometry unavailable");

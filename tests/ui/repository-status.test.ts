@@ -1,14 +1,62 @@
 import { describe, expect, it } from "vitest";
 import type {
+  Diagnostics,
   RepositorySynchronizationStatus,
   ServiceStatus,
 } from "../../src/protocol/runtime";
 import {
+  isRemoteReconciliationActive,
   localGitStatusPresentation,
   planningDataHomePresentation,
   remoteGitStatusPresentation,
   repositoryStatusPresentation,
 } from "../../ui/src/repository-status";
+
+function synchronizationDiagnostic(
+  phase: Diagnostics["synchronization"]["phase"],
+  lineage: Diagnostics["synchronization"]["lineage"],
+  reason: Diagnostics["synchronization"]["reason"] = null,
+): Diagnostics {
+  return {
+    service_healthy: true,
+    sqlite_available: true,
+    sqlite_schema_version: 1,
+    repository_path: "/tmp/jig",
+    portable_format_version: 1,
+    repository_adapter_healthy: true,
+    synchronization: {
+      phase,
+      lineage,
+      reason,
+      retryable: null,
+      attempt_count: 1,
+      last_attempt_at: null,
+      next_retry_at: null,
+      local_head: null,
+      remote_head: null,
+      last_adopted_head: null,
+      remote_name: "origin",
+      remote_location: "https://github.com/example/planning.git",
+      recovery_attempted: false,
+      recovery_outcome: null,
+      error_summary: null,
+    },
+  };
+}
+
+describe("remote reconciliation observation", () => {
+  it("gates a proved remote adoption or divergence recovery", () => {
+    expect(isRemoteReconciliationActive(synchronizationDiagnostic("adopt-remote", "remote-ahead"))).toBe(true);
+    expect(isRemoteReconciliationActive(synchronizationDiagnostic("recover-divergence", "diverged"))).toBe(true);
+    expect(isRemoteReconciliationActive(synchronizationDiagnostic("observe-remote", "remote-ahead"))).toBe(false);
+  });
+
+  it("releases after a classified outcome or local-only work", () => {
+    expect(isRemoteReconciliationActive(synchronizationDiagnostic("idle", "equal"))).toBe(false);
+    expect(isRemoteReconciliationActive(synchronizationDiagnostic("export-local", "local-ahead"))).toBe(false);
+    expect(isRemoteReconciliationActive(synchronizationDiagnostic("recover-divergence", "diverged", "semantic-conflict"))).toBe(false);
+  });
+});
 
 function status(
   repository_status: RepositorySynchronizationStatus,
@@ -140,15 +188,15 @@ describe("repository status presentation", () => {
       }),
     ).toMatchObject({
       key: "pending",
-      label: "Syncing",
+      label: "Reconciling",
       icon: "info",
       iconColor: "secondary",
     });
     expect(
       repositoryStatusPresentation(null, { initialSync: true }),
     ).toMatchObject({
-      key: "unknown",
-      label: "Checking",
+      key: "pending",
+      label: "Reconciling",
       icon: "info",
       iconColor: "secondary",
     });

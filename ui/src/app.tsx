@@ -38,6 +38,8 @@ import {
   readStatus,
   readSynchronizationConflict,
   reconcileRuntimeReminders,
+  requiresInitialSynchronizationGate,
+  supportsPlannerPullToSync,
   resolveSynchronizationConflict,
   rollForwardRuntimeLocalDay,
   submitTaskCommand,
@@ -51,7 +53,10 @@ import {
   ReminderMonitor,
   useReminderClock,
 } from "./reminder";
-import { repositoryStatusPresentation } from "./repository-status";
+import {
+  isRemoteReconciliationActive,
+  repositoryStatusPresentation,
+} from "./repository-status";
 import { SettingsView } from "./settings";
 import {
   readAppearanceMode,
@@ -78,6 +83,7 @@ import { TaskDragProvider } from "./drag";
 import { ApplicationShell } from "./presentation/shared/application-shell";
 import { SetupView } from "./setup";
 import { JigLogo } from "./jig-logo";
+import { JigIcon } from "./jig-icons";
 import {
   AttentionFeedbackContent,
   SuccessFeedbackContent,
@@ -208,7 +214,9 @@ function ConfiguredApp({
   const [operationConfirmation, setOperationConfirmation] = useState<
     string | null
   >(null);
-  const [initialSyncSettled, setInitialSyncSettled] = useState(false);
+  const [syncSettled, setSyncSettled] = useState(false);
+  const inFlightSyncRef = useRef<Promise<void> | null>(null);
+  const observedRemoteSyncRef = useRef(false);
   const [dismissedSyncAttention, setDismissedSyncAttention] = useState<
     string | null
   >(null);
@@ -222,7 +230,21 @@ function ConfiguredApp({
   });
   const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null);
 
+  const initialSynchronizationGate = requiresInitialSynchronizationGate();
   const tasks = canonical?.tasks ?? [];
+  const planningReady =
+    syncSettled &&
+    loadError === null &&
+    !(
+      synchronizationConflict !== null &&
+      status?.repository_status.remote.state === "sync-issue"
+    );
+  useEffect(() => {
+    if (!syncSettled) {
+      setWorkspace({ mode: "closed" });
+      setDeleteTaskId(null);
+    }
+  }, [syncSettled]);
   const selectedTaskId = workspaceTaskId(workspace);
   const selectedTask =
     selectedTaskId === null
@@ -250,7 +272,10 @@ function ConfiguredApp({
   }, []);
 
   const refreshOperationalState = useCallback(
-    async (): Promise<recoveryTypes.JigDataConflictCase | null> => {
+    async (): Promise<Readonly<{
+      conflict: recoveryTypes.JigDataConflictCase | null;
+      diagnostics: Diagnostics;
+    }>> => {
       const [
         nextStatus,
         nextDiagnostics,
@@ -268,7 +293,7 @@ function ConfiguredApp({
       setGitHubReconnectAvailable(
         githubCapabilities.reconnect_available,
       );
-      return nextConflict;
+      return { conflict: nextConflict, diagnostics: nextDiagnostics };
     },
     [],
   );
@@ -286,6 +311,29 @@ function ConfiguredApp({
     },
     [],
   );
+
+  const reconcileNow = useCallback((): Promise<void> => {
+    if (inFlightSyncRef.current !== null) return inFlightSyncRef.current;
+    const operation = (async (): Promise<void> => {
+      setSyncSettled(false);
+      setLoadError(null);
+      try {
+        updateRepositoryStatus(await triggerSync());
+        await Promise.all([refreshCanonical(), refreshOperationalState()]);
+      } catch (error) {
+        setLoadError(errorMessage(error));
+        throw error;
+      } finally {
+        observedRemoteSyncRef.current = false;
+        setWorkspace({ mode: "closed" });
+        setSyncSettled(true);
+      }
+    })().finally(() => {
+      inFlightSyncRef.current = null;
+    });
+    inFlightSyncRef.current = operation;
+    return operation;
+  }, [refreshCanonical, refreshOperationalState, updateRepositoryStatus]);
 
 
   const applyObservedLocalDay = useCallback(
@@ -313,18 +361,22 @@ function ConfiguredApp({
 
   const load = useCallback(async (): Promise<void> => {
     setLoadError(null);
-    setInitialSyncSettled(false);
+    setSyncSettled(false);
     try {
-      await Promise.all([
-        refreshCanonical(),
-        refreshOperationalState(),
-      ]);
+      await refreshCanonical();
+      if (initialSynchronizationGate) {
+        await reconcileNow();
+      } else {
+        const observed = await refreshOperationalState();
+        observedRemoteSyncRef.current =
+          isRemoteReconciliationActive(observed.diagnostics);
+        setSyncSettled(!observedRemoteSyncRef.current);
+      }
     } catch (error) {
       setLoadError(errorMessage(error));
-    } finally {
-      setInitialSyncSettled(true);
+      setSyncSettled(true);
     }
-  }, [refreshCanonical, refreshOperationalState]);
+  }, [initialSynchronizationGate, reconcileNow, refreshCanonical, refreshOperationalState]);
 
   useEffect(() => {
     void load();
@@ -339,16 +391,51 @@ function ConfiguredApp({
     return () => window.clearInterval(interval);
   }, []);
   useEffect(() => {
+    let disposed = false;
+    let reading = false;
+    const poll = async (): Promise<void> => {
+      if (reading || inFlightSyncRef.current !== null) return;
+      reading = true;
+      try {
+        const nextDiagnostics = await readDiagnostics();
+        if (disposed) return;
+        setDiagnostics(nextDiagnostics);
+        if (isRemoteReconciliationActive(nextDiagnostics)) {
+          observedRemoteSyncRef.current = true;
+          setSyncSettled(false);
+        } else if (observedRemoteSyncRef.current) {
+          await Promise.all([
+            refreshCanonical(),
+            refreshOperationalState(),
+          ]);
+          if (disposed) return;
+          observedRemoteSyncRef.current = false;
+          setWorkspace({ mode: "closed" });
+          setSyncSettled(true);
+        }
+      } catch (error) {
+        if (!disposed && observedRemoteSyncRef.current) {
+          setLoadError(errorMessage(error));
+        }
+      } finally {
+        reading = false;
+      }
+    };
+    const interval = window.setInterval(() => { void poll(); }, 3_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+    };
+  }, [refreshCanonical, refreshOperationalState]);
+  useEffect(() => {
     const onOnline = (): void => {
-      void triggerSync()
-        .then(updateRepositoryStatus)
-        .catch(() => undefined);
+      void reconcileNow().catch(() => undefined);
     };
     window.addEventListener("online", onOnline);
     return () => {
       window.removeEventListener("online", onOnline);
     };
-  }, []);
+  }, [reconcileNow]);
 
 
   const activateConfiguredRuntime = useCallback(
@@ -369,43 +456,30 @@ function ConfiguredApp({
         new Date(),
       );
 
-      await triggerSync();
-
-      const [
-        nextCanonical,
-        nextStatus,
-        nextDiagnostics,
-        githubCapabilities,
-        nextConflict,
-      ] = await Promise.all([
-        readCanonicalTasksAfterActivationRollover(),
-        readStatus(),
-        readDiagnostics(),
-        readGitHubCapabilityStatus(),
-        readSynchronizationConflict(),
-      ]);
-
-      setCanonical(nextCanonical);
-      setStatus(nextStatus);
-      setDiagnostics(nextDiagnostics);
-      setSynchronizationConflict(nextConflict);
-      setGitHubReconnectAvailable(
-        githubCapabilities.reconnect_available,
-      );
-      setInitialSyncSettled(true);
+      await reconcileNow();
     },
-    [applyObservedLocalDay, observedToday],
+    [applyObservedLocalDay, observedToday, reconcileNow],
   );
 
   const handleNativeActive = useCallback(async (): Promise<void> => {
+    setSyncSettled(false);
+    setLoadError(null);
+    setWorkspace({ mode: "closed" });
+    setDeleteTaskId(null);
     try {
       await activateConfiguredRuntime();
     } catch (error) {
-      setOperationError(
-        `Jig could not refresh after Android resumed: ${errorMessage(error)}. Reload the application.`,
+      try {
+        await refreshCanonical();
+        setSyncSettled(true);
+      } catch {
+        // Keep edits gated when the local snapshot cannot be refreshed.
+      }
+      setLoadError(
+        `Jig could not refresh after Android resumed: ${errorMessage(error)}.`,
       );
     }
-  }, [activateConfiguredRuntime]);
+  }, [activateConfiguredRuntime, refreshCanonical]);
 
   useEffect(() => {
     nativeActiveHandlerRef.current = handleNativeActive;
@@ -475,7 +549,7 @@ function ConfiguredApp({
 
   const runCommand = useCallback(
     async (command: TaskCommand): Promise<CommandResult | null> => {
-      if (canonical === null || isOperating) {
+      if (canonical === null || !planningReady || isOperating) {
         return null;
       }
 
@@ -512,7 +586,7 @@ function ConfiguredApp({
         setIsOperating(false);
       }
     },
-    [canonical, isOperating, refreshCanonical],
+    [canonical, planningReady, isOperating, refreshCanonical],
   );
 
   const toggleComplete = useCallback(
@@ -578,13 +652,18 @@ function ConfiguredApp({
   }, [canonical?.recurrences]);
 
   const openCreate = useCallback((date: string): void => {
+    if (!planningReady) return;
     setOperationError(null);
     setWorkspace({
       mode: "create",
       originatingDate: date,
       draft: draftFor(null, date),
     });
-  }, []);
+  }, [planningReady]);
+
+  const requestDelete = useCallback((task: Task): void => {
+    if (planningReady) setDeleteTaskId(task.id);
+  }, [planningReady]);
 
   const saveWorkspace = useCallback(
     async (command: TaskCommand): Promise<boolean> => {
@@ -611,12 +690,13 @@ function ConfiguredApp({
   }, []);
 
   const changeWorkspaceDraft = useCallback((draft: TaskDraft): void => {
+    if (!planningReady) return;
     setWorkspace((current) =>
       current.mode === "task" || current.mode === "create"
         ? { ...current, draft }
         : current,
     );
-  }, []);
+  }, [planningReady]);
 
   const navigateDestination = useCallback((next: Destination): void => {
     if (destinationNavigation.current !== next) {
@@ -684,14 +764,13 @@ function ConfiguredApp({
     setIsOperating(true);
     setOperationError(null);
     try {
-      await triggerSync();
-      await refreshOperationalState();
+      await reconcileNow();
     } catch (error) {
       setOperationError(errorMessage(error));
     } finally {
       setIsOperating(false);
     }
-  }, [isOperating, refreshOperationalState]);
+  }, [isOperating, reconcileNow]);
 
   const openSynchronizationConflict = useCallback(
     async (): Promise<void> => {
@@ -767,7 +846,7 @@ function ConfiguredApp({
           await resolveSynchronizationConflict(resolution);
         updateRepositoryStatus(repositoryStatus);
         await refreshCanonical();
-        const nextConflict = await refreshOperationalState();
+        const { conflict: nextConflict } = await refreshOperationalState();
         if (nextConflict === null) {
           setSyncConflictDraft(null);
           setSynchronizationConflict(null);
@@ -903,7 +982,7 @@ function ConfiguredApp({
   }, []);
 
   const repositoryStatus = repositoryStatusPresentation(status, {
-    initialSync: !initialSyncSettled,
+    initialSync: !syncSettled && loadError === null,
   });
 
   useEffect(() => {
@@ -914,7 +993,11 @@ function ConfiguredApp({
 
   const statusClassName =
     `jig-status-control jig-status-${repositoryStatus.key}`;
-  const statusIcon = (
+  const statusIcon = !syncSettled && loadError === null ? (
+    <span className="jig-status-loader" aria-hidden="true">
+      <JigIcon name="refresh" color="inherit" size="md" />
+    </span>
+  ) : (
     <Icon
       icon={repositoryStatus.icon}
       color={repositoryStatus.iconColor}
@@ -950,6 +1033,21 @@ function ConfiguredApp({
       container="section"
       onDismiss={() => setOperationError(null)}
     />
+  ) : loadError !== null && canonical !== null ? (
+    <AttentionFeedbackContent
+      status="error"
+      title="Jig could not refresh planning data"
+      message={loadError}
+      container="section"
+      action={
+        <Button
+          label="Retry"
+          variant="secondary"
+          size="sm"
+          onClick={() => { void handleNativeActive(); }}
+        />
+      }
+    />
   ) : repositoryStatus.key === "sync-issue" &&
     destination !== "settings" &&
     dismissedSyncAttention !== repositoryStatus.message ? (
@@ -982,7 +1080,7 @@ function ConfiguredApp({
     workspace.mode === "closed"
       ? null
       : workspace.mode === "create"
-        ? {
+        ? !planningReady ? null : {
             mode: "create",
             originatingDate: workspace.originatingDate,
             draft: workspace.draft,
@@ -1016,6 +1114,7 @@ function ConfiguredApp({
     canonical === null
       ? null
       : {
+          isReadOnly: !planningReady,
           focusCurrentDayOnMount: initialTodayFocusPending,
           onInitialTodayFocusHandled: clearInitialTodayFocus,
           todayScrollRequest,
@@ -1031,17 +1130,18 @@ function ConfiguredApp({
           onEdit: selectTask,
           onToggleComplete: toggleComplete,
           onSetPriority: setPriority,
-          onDelete: (task) => setDeleteTaskId(task.id),
+          onDelete: requestDelete,
           onMove: moveTaskExact,
         };
 
   const content =
     canonical === null ? (
-      <div className="jig-loading">
-        <h1>Jig</h1>
-        {loadError === null ? (
-          <p>Loading local planning data…</p>
-        ) : (
+      <div
+        className="jig-loading"
+        role="status"
+        aria-label={loadError === null ? "Loading local planning data" : undefined}
+      >
+        {loadError !== null ? (
           <>
             <AttentionFeedbackContent
               status="error"
@@ -1056,16 +1156,17 @@ function ConfiguredApp({
               }}
             />
           </>
-        )}
+        ) : null}
       </div>
     ) : destination === "history" ? (
       <HistoryView
+        isReadOnly={!planningReady}
         tasks={tasks}
         onSelect={selectTask}
         onEdit={selectTask}
         onReopen={toggleComplete}
         onSetPriority={setPriority}
-        onDelete={(task) => setDeleteTaskId(task.id)}
+        onDelete={requestDelete}
       />
     ) : (
       <SettingsView
@@ -1110,6 +1211,8 @@ function ConfiguredApp({
   const configuredPresentation =
     layoutMode === "desktop" ? (
       <DesktopConfiguredApplication
+        isReconciling={!syncSettled && loadError === null}
+        isReadOnly={!planningReady}
         destination={destination}
         weekLabel={formatPlannerHorizonRange(
           plannerState.displayedHorizonStart,
@@ -1124,6 +1227,7 @@ function ConfiguredApp({
         onToday={goToToday}
         onNextWeek={requestNextWeek}
         onAdd={() => openCreate(todayCivilDate())}
+        isTaskEditingReady={planningReady}
         onNavigate={navigateDestination}
         content={content}
         planner={planner}
@@ -1138,12 +1242,16 @@ function ConfiguredApp({
         recurrenceSeries={selectedRecurrenceSeries}
         onDraftChange={changeWorkspaceDraft}
         onSave={saveWorkspace}
-        onDelete={(task) => setDeleteTaskId(task.id)}
+        onDelete={requestDelete}
         onToggleComplete={toggleComplete}
         onClose={closeWorkspace}
       />
     ) : (
       <NarrowConfiguredApplication
+        isReconciling={!syncSettled && loadError === null}
+        isReadOnly={!planningReady}
+        pullToSyncEnabled={supportsPlannerPullToSync()}
+        onPullToSync={() => { void syncNow(); }}
         destination={destination}
         weekLabel={formatPlannerHorizonRange(
           plannerState.displayedHorizonStart,
@@ -1158,6 +1266,7 @@ function ConfiguredApp({
         onToday={goToToday}
         onNextWeek={requestNextWeek}
         onAdd={() => openCreate(todayCivilDate())}
+        isTaskEditingReady={planningReady}
         onNavigate={navigateDestination}
         content={content}
         planner={planner}
@@ -1172,7 +1281,7 @@ function ConfiguredApp({
         recurrenceSeries={selectedRecurrenceSeries}
         onDraftChange={changeWorkspaceDraft}
         onSave={saveWorkspace}
-        onDelete={(task) => setDeleteTaskId(task.id)}
+        onDelete={requestDelete}
         onToggleComplete={toggleComplete}
         onClose={closeWorkspace}
       />
@@ -1181,6 +1290,7 @@ function ConfiguredApp({
   return (
     <>
       <TaskDragProvider
+        enabled={planningReady}
         tasks={tasks}
         recurrences={canonical?.recurrences ?? []}
         now={reminderNow}

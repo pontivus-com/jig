@@ -7,7 +7,7 @@ import {
 } from "../../planner-header";
 
 export interface NarrowBottomNavigationProps
-  extends Pick<PlannerHeaderProps, "destination" | "onAdd" | "onNavigate"> {
+  extends Pick<PlannerHeaderProps, "destination" | "onAdd" | "onNavigate" | "isTaskEditingReady"> {
   readonly showAdd: boolean;
 }
 
@@ -16,6 +16,7 @@ export function NarrowBottomNavigation({
   onAdd,
   onNavigate,
   showAdd,
+  isTaskEditingReady,
 }: NarrowBottomNavigationProps): React.ReactElement {
   return (
     <>
@@ -26,6 +27,7 @@ export function NarrowBottomNavigation({
           variant="primary"
           className="jig-mobile-add-fab"
           onClick={onAdd}
+          isDisabled={!isTaskEditingReady}
         />
       ) : null}
       <nav className="jig-mobile-bottom-navigation" aria-label="Primary">

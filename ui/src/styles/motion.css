@@ -91,6 +91,45 @@
       opacity var(--duration-fast) var(--ease-standard);
 }
 
+.jig-status-loader {
+  animation: jig-status-spin calc(var(--duration-medium) * 2) linear infinite;
+}
+
+@keyframes jig-status-spin {
+  to { transform: rotate(360deg); }
+}
+
+.jig-content-reconciling .jig-task-card::after,
+.jig-content-reconciling .jig-history-task-row::after {
+  animation: jig-card-reconciling calc(var(--duration-slow) * 2) linear infinite;
+}
+
+.jig-configured-narrow .jig-planner-surface > .jig-planner-empty-state,
+.jig-configured-narrow .jig-planner-surface > .jig-planner-board-narrow {
+  transition: transform var(--duration-medium) var(--ease-standard);
+}
+
+.jig-configured-narrow .jig-planner-pull-icon {
+  transition:
+    transform var(--duration-medium) var(--ease-standard),
+    opacity var(--duration-medium) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.jig-configured-narrow .jig-planner-pulling > .jig-planner-empty-state,
+.jig-configured-narrow .jig-planner-pulling > .jig-planner-board-narrow {
+  transition: none;
+}
+
+.jig-configured-narrow .jig-planner-pulling .jig-planner-pull-icon {
+  transition: none;
+}
+
+@keyframes jig-card-reconciling {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+
 .jig-configured-narrow .jig-mobile-nav-item {
   transition:
       background-color var(--duration-fast) var(--ease-standard),
@@ -179,10 +218,26 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .jig-configured-narrow .jig-planner-surface > .jig-planner-empty-state,
+    .jig-configured-narrow .jig-planner-surface > .jig-planner-board-narrow {
+      transition: none;
+      transform: none;
+    }
+
+    .jig-configured-narrow .jig-planner-pull-icon {
+      transition: none;
+    }
+
     .jig-content-configured-transition,
     .jig-week-board-today,
     .jig-attention-banner,
-    .jig-success-confirmation {
+    .jig-success-confirmation,
+    .jig-status-loader {
+      animation: none;
+    }
+
+    .jig-content-reconciling .jig-task-card::after,
+    .jig-content-reconciling .jig-history-task-row::after {
       animation: none;
     }
 

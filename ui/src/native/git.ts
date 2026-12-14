@@ -445,6 +445,7 @@ export async function readAndroidSnapshotAtOid(
 ): Promise<PortableSnapshot> {
   const files = new Map<string, string>();
   const decode = new TextDecoder("utf-8", { fatal: true });
+  const cache = {};
 
   const visit = async (
     treeOid: string,
@@ -454,6 +455,7 @@ export async function readAndroidSnapshotAtOid(
       fs: effects.fs,
       dir: effects.dir,
       oid: treeOid,
+      cache,
     });
 
     for (const entry of tree.tree) {
@@ -484,6 +486,7 @@ export async function readAndroidSnapshotAtOid(
         fs: effects.fs,
         dir: effects.dir,
         oid: entry.oid,
+        cache,
       });
       files.set(path, decode.decode(blob.blob));
     }

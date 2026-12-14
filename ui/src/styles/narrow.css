@@ -1,6 +1,5 @@
 
 .jig-configured-narrow {
-  --jig-safe-area-top: env(safe-area-inset-top, 0px);
   --jig-safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --jig-safe-area-right: env(safe-area-inset-right, 0px);
   --jig-narrow-bottom-content: 64px;
@@ -13,7 +12,6 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: var(--spacing-0-5);
 }
 
 .jig-configured-narrow .jig-app-header-narrow {
@@ -24,14 +22,14 @@
   height: auto;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
-  padding: var(--jig-safe-area-top) 0 0;
+  padding: 0;
 }
 
 .jig-configured-narrow .jig-header-mobile-application-row {
   display: grid;
   height: 52px;
   min-height: 52px;
-  grid-template-columns: minmax(48px, 1fr) minmax(0, auto) minmax(48px, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--spacing-1);
   padding: 0 var(--spacing-1);
@@ -66,12 +64,28 @@
 
 .jig-configured-narrow .jig-header-mobile-temporal-row {
   display: flex;
-  height: 52px;
-  min-height: 52px;
+  min-width: 0;
+  height: 100%;
   align-items: center;
   justify-content: center;
-  padding: 0 var(--spacing-1);
-  border-block-start: var(--border-width) solid var(--color-border);
+}
+
+.jig-configured-narrow .jig-header-week-stack {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  justify-items: center;
+  gap: 0;
+}
+
+.jig-configured-narrow .jig-header-week-stack .jig-header-destination-title {
+  font-size: var(--font-size-sm);
+  line-height: 1;
+}
+
+.jig-configured-narrow .jig-header-week-stack .jig-header-week-range {
+  width: 100%;
+  line-height: 1.2;
 }
 
 .jig-configured-narrow .jig-mobile-bottom-navigation {
@@ -213,6 +227,24 @@
   padding-block-end: var(--jig-narrow-bottom-total);
 }
 
+.jig-configured-narrow .jig-planner-pull-icon {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--spacing-1);
+  inset-inline-start: 50%;
+  display: grid;
+  width: var(--spacing-6);
+  height: var(--spacing-6);
+  place-items: center;
+  color: var(--color-text-secondary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.jig-configured-narrow .jig-planner-pull-ready .jig-planner-pull-icon {
+  color: var(--color-text-info);
+}
+
 .jig-configured-narrow .jig-header-center {
   overflow: hidden;
 }
@@ -234,7 +266,7 @@
 .jig-configured-narrow .jig-app-header-narrow .jig-header-temporal {
   width: 100%;
   justify-content: space-between;
-  gap: var(--spacing-1);
+  gap: 0;
 }
 
 .jig-configured-narrow .jig-app-header-narrow .jig-header-week-range {
@@ -242,6 +274,24 @@
   text-align: center;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-bold);
+}
+
+@media (max-width: 370px) {
+  .jig-configured-narrow .jig-header-mobile-planner-row {
+    height: auto;
+    grid-template-rows: 52px 52px;
+    row-gap: 0;
+  }
+
+  .jig-configured-narrow .jig-header-mobile-planner-row .jig-header-mobile-identity,
+  .jig-configured-narrow .jig-header-mobile-planner-row .jig-header-mobile-actions {
+    grid-row: 1;
+  }
+
+  .jig-configured-narrow .jig-header-mobile-planner-row .jig-header-mobile-temporal-row {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 
 .jig-configured-narrow .jig-planner-board-narrow {
@@ -278,7 +328,7 @@
 
 .jig-configured-narrow .jig-task-card-list {
   gap: var(--spacing-1);
-  padding: 0 0 var(--spacing-2);
+  padding: var(--spacing-1) 0 var(--spacing-2);
 }
 
 .jig-configured-narrow .jig-task-card {
@@ -373,8 +423,7 @@
   min-height: 48px;
 }
 
-.jig-configured-narrow .jig-header-mobile-actions,
-.jig-configured-narrow .jig-header-temporal {
+.jig-configured-narrow .jig-header-mobile-actions {
   gap: var(--spacing-2);
 }
 

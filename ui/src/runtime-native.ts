@@ -1,5 +1,6 @@
 import type { TaskCommand } from "../../src/core/task";
 import type * as recoveryTypes from "../../src/core/synchronization-recovery";
+import { synchronizationPending } from "../../src/persistence/synchronization";
 import {
   PORTABLE_FORMAT_VERSION,
   SQLITE_SCHEMA_VERSION,
@@ -70,6 +71,15 @@ export async function readCanonicalTasks(): Promise<CanonicalState> {
   const connection = await database();
   const changed = await runRollover(connection);
   const state = await readCanonicalState(connection);
+  if (changed) {
+    void configuredNativeSynchronization(connection)
+      .then(async (synchronization) => {
+        if (await synchronizationPending(connection)) {
+          synchronization.notifyMutation();
+        }
+      })
+      .catch(() => undefined);
+  }
   try {
     await reconcileAndroidReminders(
       state.tasks,
@@ -77,11 +87,6 @@ export async function readCanonicalTasks(): Promise<CanonicalState> {
     );
   } catch {
     // Reminder side-effect drift is repaired on the next reconciliation.
-  }
-  const synchronization =
-    await configuredNativeSynchronization(connection);
-  if (changed) {
-    synchronization.notifyMutation();
   }
   return state;
 }

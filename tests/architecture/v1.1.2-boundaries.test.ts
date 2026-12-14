@@ -99,8 +99,7 @@ describe("v1.1.2 corrective architecture boundaries", () => {
       "resumeGitHubReconnect()",
       "readCanonicalTasksAfterActivationRollover()",
       "reconcileRuntimeReminders(",
-      "triggerSync()",
-      "readStatus()",
+      "reconcileNow()",
     ];
     let previousIndex = -1;
     for (const call of orderedCalls) {
@@ -109,16 +108,18 @@ describe("v1.1.2 corrective architecture boundaries", () => {
       previousIndex = index;
     }
     expect((activation.match(/reconcileRuntimeReminders\(/g) ?? [])).toHaveLength(1);
-    expect((activation.match(/triggerSync\(\)/g) ?? [])).toHaveLength(1);
+    expect((activation.match(/reconcileNow\(\)/g) ?? [])).toHaveLength(1);
     expect(
       (activation.match(/readCanonicalTasksAfterActivationRollover\(\)/g) ?? []),
-    ).toHaveLength(2);
-    const triggerIndex = activation.indexOf("triggerSync()");
-    const postSyncCanonicalIndex = activation.indexOf(
-      "readCanonicalTasksAfterActivationRollover()",
-      triggerIndex + "triggerSync()".length,
+    ).toHaveLength(1);
+    const reconciliation = app.slice(
+      app.indexOf("const reconcileNow = useCallback"),
+      activationStart,
     );
-    expect(postSyncCanonicalIndex).toBeGreaterThan(triggerIndex);
+    expect(reconciliation).toContain("triggerSync()");
+    expect(reconciliation.indexOf("refreshCanonical()")).toBeGreaterThan(
+      reconciliation.indexOf("triggerSync()"),
+    );
 
     const backStart = app.indexOf("const handleBack = useCallback");
     const backEnd = app.indexOf("useEffect(() => {", backStart);

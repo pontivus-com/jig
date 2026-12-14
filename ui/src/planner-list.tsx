@@ -10,6 +10,7 @@ import {
 } from "./drag";
 
 export interface PlannerTaskListProps {
+  readonly isReadOnly: boolean;
   readonly tasks: readonly Task[];
   readonly recurrences: readonly RecurrenceSeries[];
   readonly now: Date;
@@ -181,6 +182,7 @@ function PlannerTaskSequence({
 }
 
 function PlannerSequenceRow({
+  isReadOnly,
   task,
   recurrenceSeries,
   now,
@@ -199,6 +201,7 @@ function PlannerSequenceRow({
 }: PlannerSequenceRowProps): React.ReactElement {
   return (
     <SortableTaskRow
+      isReadOnly={isReadOnly}
       task={task}
       recurrenceSeries={recurrenceSeries}
       now={now}
@@ -257,6 +260,7 @@ export function PlannerTaskList(
       animatedLayout={animatedLayout}
       renderTaskRow={(item, sortableIndex) => (
         <PlannerSequenceRow
+          isReadOnly={props.isReadOnly}
           task={item.task}
           recurrenceSeries={item.recurrenceSeries}
           now={props.now}

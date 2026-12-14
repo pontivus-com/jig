@@ -19,6 +19,7 @@ import { PlannerTaskList } from "../../planner-list";
 export type WeekTransitionDirection = "today";
 
 export interface PlannerTaskSemanticsProps {
+  readonly isReadOnly: boolean;
   readonly tasks: readonly Task[];
   readonly recurrences: readonly RecurrenceSeries[];
   readonly now: Date;
@@ -52,6 +53,7 @@ export interface PlannerDateSectionProps extends PlannerTaskSemanticsProps {
 }
 
 export function PlannerDateSection({
+  isReadOnly,
   tasks,
   recurrences,
   now,
@@ -102,6 +104,7 @@ export function PlannerDateSection({
                 variant="ghost"
                 className="jig-date-add"
                 onClick={() => onAdd(date)}
+                isDisabled={isReadOnly}
               />
             ) : null}
           </div>
@@ -114,6 +117,7 @@ export function PlannerDateSection({
         </header>
         <DateDropZone date={date} className="jig-week-task-area">
           <PlannerTaskList
+            isReadOnly={isReadOnly}
             tasks={tasks}
             recurrences={recurrences}
             now={now}
@@ -133,12 +137,14 @@ export function PlannerDateSection({
 }
 
 export interface PlannerEmptyStateProps {
+  readonly isReadOnly: boolean;
   readonly dates: readonly string[];
   readonly tasks: readonly Task[];
   readonly onAdd: (date: string) => void;
 }
 
 export function PlannerEmptyState({
+  isReadOnly,
   dates,
   tasks,
   onAdd,
@@ -164,6 +170,7 @@ export function PlannerEmptyState({
         variant="primary"
         className="jig-planner-empty-primary"
         onClick={() => onAdd(firstTaskDate)}
+        isDisabled={isReadOnly}
       />
     </div>
   );

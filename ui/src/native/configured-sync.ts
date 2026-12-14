@@ -22,7 +22,6 @@ export function configuredNativeSynchronization(
       createAndroidManagedGitHubCredentialProvider(effects),
     );
     await controller.start();
-    void controller.trigger().catch(() => undefined);
     return controller;
   })().catch((error: unknown) => {
     controllerPromise = null;
