@@ -182,6 +182,17 @@ async function mouseDrag(
     targetBox.y + targetBox.height * targetYRatio,
     { steps: 12 },
   );
+  if (await target.getAttribute("data-jig-drop-tail") !== null) {
+    const liveTailBox = await target.boundingBox();
+    if (liveTailBox === null) {
+      throw new Error("Drag tail geometry unavailable after reflow");
+    }
+    await page.mouse.move(
+      liveTailBox.x + liveTailBox.width / 2,
+      liveTailBox.y + liveTailBox.height / 2,
+      { steps: 6 },
+    );
+  }
 
   const dragScope = page.locator(".jig-task-drag-scope");
   await expect(dragScope).not.toHaveAttribute("data-jig-drop-date", "");
