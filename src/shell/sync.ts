@@ -3,7 +3,8 @@ import {
   ensurePortableData,
   readCurrentPortableSnapshot,
   readSnapshotAtRef,
-  writePortableSnapshot,
+  writeGuardedPortableSnapshot,
+  PortableHeadRaceError,
 } from "./git/portable-store";
 import {
   observePortableRemote,
@@ -37,6 +38,7 @@ import {
 } from "../persistence/sqlite";
 import {
   adoptObservedSynchronizationRemote,
+  ExportHeadMismatchError,
   exportCanonicalPortableSnapshot,
   finishInterruptedSynchronizationAdoption,
   reconcilePersistedPortableSnapshot,
@@ -44,6 +46,7 @@ import {
 } from "../persistence/synchronization";
 import {
   decideSynchronization,
+  decideExportFirstAction,
   synchronizationFailureSummary,
   SYNCHRONIZATION_MUTATION_DEBOUNCE_MS,
   type SynchronizationFailureReason,
@@ -105,7 +108,7 @@ export interface SyncEffects {
     ref: string,
     datasetId: string,
   ) => Promise<PortableSnapshot>;
-  readonly writeSnapshot: typeof writePortableSnapshot;
+  readonly writeSnapshot: typeof writeGuardedPortableSnapshot;
   readonly observeRemote: typeof observePortableRemote;
   readonly alignLocal: typeof alignPortableDataRef;
   readonly push: typeof pushPortableDataRef;
@@ -127,7 +130,7 @@ const REAL_EFFECTS: SyncEffects = {
   readCurrentSnapshot: readCurrentPortableSnapshot,
   readSnapshotAtRef: (config, ref, datasetId) =>
     readSnapshotAtRef(config.repository_path, ref, datasetId),
-  writeSnapshot: writePortableSnapshot,
+  writeSnapshot: writeGuardedPortableSnapshot,
   observeRemote: observePortableRemote,
   alignLocal: alignPortableDataRef,
   push: pushPortableDataRef,
@@ -455,12 +458,29 @@ export function createSyncController(
       (datasetId) => effects.readCurrentSnapshot(adapter, datasetId),
     );
 
-  const exportCurrent = (): Promise<string> =>
-    exportCanonicalPortableSnapshot(
+  const exportCurrent = async (observedHead?: string | null): Promise<string> => {
+    const metadata = await readMetadata(db);
+    const expectedHead = observedHead ??
+      (await effects.readCurrentSnapshot(
+        adapter,
+        metadata.dataset_id,
+      ))?.head;
+    if (expectedHead === undefined) {
+      throw new Error("Local jig-data head is unavailable for export");
+    }
+    return exportCanonicalPortableSnapshot(
       db,
       (snapshot, revision) =>
-        effects.writeSnapshot(adapter, snapshot, revision),
+        effects.writeSnapshot(adapter, snapshot, revision, expectedHead),
+      expectedHead,
     );
+  };
+
+  const exportFailureReason = (error: unknown): SynchronizationFailureReason =>
+    error instanceof PortableHeadRaceError ||
+    error instanceof ExportHeadMismatchError
+      ? "ref-race"
+      : "local-export-failed";
 
   const observe = async (
     environment: Readonly<Record<string, string>>,
@@ -885,6 +905,7 @@ export function createSyncController(
     observed: ObservedPortableRemote,
     environment: Readonly<Record<string, string>>,
     mayPush: boolean,
+    exportedFirst = false,
   ): Promise<RepositorySynchronizationStatus | null> => {
     const { observation } = observed;
     remoteIdentity = observationRemote(observation);
@@ -893,6 +914,39 @@ export function createSyncController(
     const decision = decideSynchronization(
       observationFacts(observation, localPending),
     );
+
+    if (decision.kind === "export-local-first") {
+      if (decideExportFirstAction(mayPush, exportedFirst) === "defer") {
+        const status = await setStatus("pending");
+        schedule(0);
+        return status;
+      }
+      try {
+        beginPhase("export-local");
+        await exportCurrent(observation.local_head);
+      } catch (error) {
+        return localIssue(
+          "export-local",
+          exportFailureReason(error),
+          error,
+        );
+      }
+      if (await isPending()) {
+        const status = await setStatus("pending");
+        schedule(0);
+        return status;
+      }
+      try {
+        return processObservation(
+          await observe(environment, "verify-remote"),
+          environment,
+          true,
+          true,
+        );
+      } catch (error) {
+        return remoteIssue(true, "verify-remote", "transport", error);
+      }
+    }
 
     if (decision.kind === "attention") {
       if (
@@ -915,6 +969,7 @@ export function createSyncController(
           afterRecovery,
           environment,
           true,
+          exportedFirst,
         );
       }
       currentConflictCase = null;
@@ -928,13 +983,18 @@ export function createSyncController(
     if (decision.kind === "local-only") {
       try {
         if (await isPending()) {
+          if (exportedFirst) {
+            const status = await setStatus("pending");
+            schedule(0);
+            return status;
+          }
           beginPhase("export-local");
-          await exportCurrent();
+          await exportCurrent(observation.local_head);
         }
       } catch (error) {
         return localIssue(
           "export-local",
-          "local-export-failed",
+          exportFailureReason(error),
           error,
         );
       }
@@ -1005,13 +1065,18 @@ export function createSyncController(
     }
     try {
       if (await isPending()) {
+        if (exportedFirst) {
+          const status = await setStatus("pending");
+          schedule(0);
+          return status;
+        }
         beginPhase("export-local");
-        await exportCurrent();
+        await exportCurrent(observation.local_head);
       }
     } catch (error) {
       return localIssue(
         "export-local",
-        "local-export-failed",
+        exportFailureReason(error),
         error,
       );
     }
@@ -1112,7 +1177,7 @@ export function createSyncController(
       } catch (localError) {
         return localIssue(
           "export-local",
-          "local-export-failed",
+          exportFailureReason(localError),
           localError,
         );
       }

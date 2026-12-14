@@ -174,6 +174,7 @@ interface FakeOptions {
   readonly alignFailure?: boolean;
   readonly observeFailure?: boolean;
   readonly writeFailure?: boolean;
+  readonly afterWrite?: () => Promise<void>;
   readonly pushRace?: {
     readonly head: string;
     readonly snapshot: PortableSnapshot;
@@ -296,16 +297,24 @@ function fakeEffects(
         _config,
         snapshot,
         revision,
+        expectedHead,
       ) => {
         writes.count += 1;
+        if (repo.localHead !== expectedHead) {
+          throw new Error("synthetic local ref race before export");
+        }
         if (options.writeFailure === true) {
           throw new Error("synthetic local export failure");
         }
         if (!filesEqual(repo.localSnapshot, snapshot)) {
+          if (repo.lineage === "remote-ahead") {
+            repo.lineage = "diverged";
+          }
           repo.localHead =
             revision.toString(16).padStart(40, "0");
           repo.localSnapshot = snapshot;
         }
+        await options.afterWrite?.();
         return repo.localHead;
       },
       observeRemote: async () => {
@@ -567,7 +576,7 @@ describe("cross-installation synchronization worker", () => {
     expect(pushes.count).toBe(1);
   });
 
-  it("SYNC-E1 stops before committing pending SQLite on a stale local head", async () => {
+  it("SYNC-E1 exports pending SQLite before classifying related diverged heads", async () => {
     const base = serializeSnapshot([], DATASET_ID);
     const remote = serializeSnapshot(
       [task("202", "Remote change")],
@@ -597,7 +606,15 @@ describe("cross-installation synchronization worker", () => {
       lineage: "remote-ahead",
       previouslySynchronized: true,
     };
-    const { effects, writes, pushes } = fakeEffects(repo);
+    const { effects, writes, pushes } = fakeEffects(repo, {
+      afterWrite: async () => {
+        repo.remoteHead = "e".repeat(40);
+        repo.remoteSnapshot = serializeSnapshot(
+          [task("226", "Remote advanced during export")],
+          DATASET_ID,
+        );
+      },
+    });
     const controller = createSyncController(
       db,
       { repository_path: root },
@@ -605,13 +622,104 @@ describe("cross-installation synchronization worker", () => {
     );
 
     expect(await controller.trigger()).toStrictEqual(
-      configuredStatus("sync-issue", "pending"),
+      configuredStatus("sync-issue", "committed"),
     );
-    expect(writes.count).toBe(0);
+    expect(writes.count).toBe(1);
     expect(pushes.count).toBe(0);
+    expect(controller.diagnostics()).toMatchObject({
+      phase: "recover-divergence",
+      reason: "ancestry-unknown",
+      recovery_attempted: true,
+      remote_head: "eeeeeeeeeeee",
+    });
     expect(
       (await readCanonicalState(db)).tasks[0]?.title,
     ).toBe("Local pending");
+  });
+
+  it("retains a concurrent SQLite revision pending after the one guarded export", async () => {
+    const base = serializeSnapshot([], DATASET_ID);
+    await markExported(db, 0, BASE_HEAD);
+    await applyTaskCommand(
+      db,
+      { type: "create", title: "First pending", scheduled_date: "2026-11-19" },
+      0,
+      "2026-11-19T02:00:00.000Z",
+      () => "018f47f0-7b5c-7d4d-8e2b-000000000223",
+    );
+    const repo: FakeRepository = {
+      mode: "present",
+      localHead: BASE_HEAD,
+      localSnapshot: base,
+      remoteHead: "d".repeat(40),
+      remoteSnapshot: serializeSnapshot([task("224", "Remote")], DATASET_ID),
+      remoteRewritten: false,
+      lineage: "remote-ahead",
+      previouslySynchronized: true,
+    };
+    const fake = fakeEffects(repo, {
+      afterWrite: async () => {
+        await applyTaskCommand(
+          db,
+          { type: "create", title: "Concurrent pending", scheduled_date: "2026-11-20" },
+          1,
+          "2026-11-19T02:01:00.000Z",
+          () => "018f47f0-7b5c-7d4d-8e2b-000000000225",
+        );
+      },
+    });
+    const controller = createSyncController(
+      db,
+      { repository_path: root },
+      fake.effects,
+    );
+    expect(await controller.trigger()).toStrictEqual(
+      configuredStatus("pending", "pending"),
+    );
+    expect(fake.writes.count).toBe(1);
+    expect(fake.pushes.count).toBe(0);
+    expect((await readCanonicalState(db)).tasks.map((task) => task.title)).toEqual([
+      "First pending", "Concurrent pending",
+    ]);
+    controller.stop();
+  });
+
+  it("refuses to export pending SQLite over an unadopted local Jig head", async () => {
+    await markExported(db, 0, BASE_HEAD);
+    await applyTaskCommand(
+      db,
+      { type: "create", title: "Pending SQLite", scheduled_date: "2026-11-19" },
+      0,
+      "2026-11-19T02:00:00.000Z",
+      () => "018f47f0-7b5c-7d4d-8e2b-000000000227",
+    );
+    const changedHead = "f".repeat(40);
+    const repo: FakeRepository = {
+      mode: "present",
+      localHead: changedHead,
+      localSnapshot: serializeSnapshot([task("228", "Unadopted local")], DATASET_ID),
+      remoteHead: changedHead,
+      remoteSnapshot: serializeSnapshot([task("228", "Unadopted local")], DATASET_ID),
+      remoteRewritten: false,
+      lineage: "equal",
+      previouslySynchronized: true,
+    };
+    const fake = fakeEffects(repo);
+    const controller = createSyncController(db, { repository_path: root }, fake.effects);
+    expect(await controller.trigger()).toMatchObject({
+      local_git: "issue",
+      remote: { state: "pending" },
+    });
+    expect(controller.diagnostics()).toMatchObject({
+      phase: "export-local",
+      reason: "ref-race",
+      retryable: true,
+    });
+    expect(fake.writes.count).toBe(0);
+    expect(fake.pushes.count).toBe(0);
+    expect(repo.localHead).toBe(changedHead);
+    expect((await readCanonicalState(db)).tasks[0]?.title).toBe("Pending SQLite");
+    controller.stop();
   });
 
   it("SYNC-E2 re-observes after a rejected push and never repeats that push in the same cycle", async () => {
@@ -1035,9 +1143,9 @@ describe("cross-installation synchronization worker", () => {
     expect(harness.observations()).toBeGreaterThan(
       observationsBeforeResolution,
     );
-    expect(
-      harness.controller.readSynchronizationConflict(),
-    ).toBeNull();
+    expect(harness.controller.readSynchronizationConflict()).toMatchObject({
+      expected_revision: state.revision + 1,
+    });
   });
 
   it("rejects a resolver draft when the local portable head changes while it is open", async () => {

@@ -4,15 +4,20 @@ All notable Jig changes are recorded here. Release versions follow Semantic Vers
 
 ## [Unreleased]
 
+Target release: 1.1.3
+
+### Fixed
+
+- **v1.1.3 Git synchronization:** Pending SQLite work now exports once against the exact observed local `jig-data` head before either client classifies a safe remote fast-forward or related divergence. Linux and Android reobserve the heads, then use the existing validated recovery or in-app conflict resolver. Android restart reconciliation reads the authoritative Jig commit directly instead of replaying a full private worktree checkout. Guarded ref moves preserve concurrent local changes, and interrupted exports resume without duplicate commits; unsafe remote states still stop without a push.
+- **Android first-load sync and status:** Android keeps locally saved Task cards visible and read-only while its compact header circle shows reconciliation progress, then refreshes the cards from the settled outcome before enabling edits. Eligible semantic conflicts remain read-only until resolved; a classified offline sync issue still permits local planning. Valid packed snapshots reuse one temporary Git object cache so Android does not repeatedly transfer the same pack through the native filesystem bridge.
+- **Sync interaction:** Desktop also gates Task edits during observed remote reconciliation and refreshes cards before unlocking. During reconciliation, existing Task cards remain scrollable and open for read-only inspection, with a subtle moving wash alongside a rotating two-arrow sync icon in the header status circle. Android Planner gives a resisted stretch and the same recognizable sync icon as the first day is pulled downward; a short pull retracts, while release past the threshold starts manual sync. No separate progress line appears above the cards.
+- **Mobile header density:** Planner title, date controls and sync status now share one 52px header row at normal phone widths. Very narrow widths reflow the controls to preserve readable dates and 48px targets. Removed a duplicate top safe-area inset already supplied by Astryx AppShell, added a small gap between Planner date dividers and Task cards, and kept Today scrolling reliable across a re-render.
+
 ### Changed
 
 - **Android release signing:** GitHub Actions now prepares the repository's pinned stable Android signing identity, signs the exact release APK, verifies its certificate/package/version, and publishes it without requiring external release-signing secrets or any app-store integration.
 
-### Changed
-
 - **v1.1.2 Android release reconciliation:** The canonical Release workflow now treats a missing required `jig-android.apk` on the existing immutable v1.1.2 GitHub Release as an incomplete release state and automatically runs the bounded build/sign/verify/append path on a `master` push. Manual dispatch remains a retry/recovery path; no tag movement, replacement of existing Linux assets, or Android store publication is involved.
-
-### Changed
 
 - **Android release distribution:** Added a governed GitHub-Actions-signed `jig-android.apk` to the GitHub Release contract. The Release workflow prepares the stable signing identity inside the runner, verifies package/version/certificate before publication, and includes the APK in normal release checksums. The already-published v1.1.2 release has one narrowly bounded immutable-tag completion path that may append only `jig-android.apk` and its companion checksum without moving the tag or replacing existing assets. No Android app-store/repository publication is part of this path.
 

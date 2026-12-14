@@ -83,6 +83,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -176,6 +177,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
       - name: Prepare stable Android certification signing identity
         shell: bash
         run: |

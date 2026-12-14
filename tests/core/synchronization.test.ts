@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  decideExportFirstAction,
   decideSynchronization,
   type SynchronizationFacts,
 } from "../../src/core/synchronization";
@@ -9,6 +10,11 @@ function decide(facts: SynchronizationFacts): string {
 }
 
 describe("synchronization decision core", () => {
+  it("allows only one export before remote re-observation and none during verification", () => {
+    expect(decideExportFirstAction(true, false)).toBe("export");
+    expect(decideExportFirstAction(true, true)).toBe("defer");
+    expect(decideExportFirstAction(false, false)).toBe("defer");
+  });
   it("keeps an unconfigured repository local-only", () => {
     expect(decide({ kind: "no-remote" })).toBe("local-only");
     expect(decide({ kind: "no-remote" })).toBe("local-only");
@@ -53,7 +59,13 @@ describe("synchronization decision core", () => {
       local_pending: true,
       remote_rewritten: false,
       lineage: "remote-ahead",
-    })).toBe("attention");
+    })).toBe("export-local-first");
+    expect(decide({
+      kind: "remote-present",
+      local_pending: true,
+      remote_rewritten: false,
+      lineage: "diverged",
+    })).toBe("export-local-first");
     expect(decide({
       kind: "remote-present",
       local_pending: false,
@@ -72,6 +84,22 @@ describe("synchronization decision core", () => {
       local_pending: false,
       remote_rewritten: true,
       lineage: "equal",
+    })).toBe("attention");
+    expect(decide({
+      kind: "remote-present",
+      local_pending: true,
+      remote_rewritten: true,
+      lineage: "diverged",
+    })).toBe("attention");
+    expect(decide({
+      kind: "remote-present",
+      local_pending: true,
+      remote_rewritten: false,
+      lineage: "unknown",
+    })).toBe("attention");
+    expect(decide({
+      kind: "remote-absent",
+      previously_synchronized: true,
     })).toBe("attention");
     expect(decide({
       kind: "remote-present",
@@ -120,8 +148,7 @@ describe("synchronization decision core", () => {
       remote_rewritten: false,
       lineage: "remote-ahead",
     })).toStrictEqual({
-      kind: "attention",
-      reason: "diverged",
+      kind: "export-local-first",
     });
     expect(decideSynchronization({
       kind: "remote-present",

@@ -11,6 +11,7 @@ import {
 import {
   DATA_REF,
   resetPortableDataWorktree,
+  writeSnapshotTree,
 } from "./portable-store";
 
 const OBJECT_ID_PATTERN = /^[0-9a-f]{40}$/;
@@ -98,137 +99,6 @@ export async function recoveryCommitterTimestampSeconds(
     );
   }
   return timestamp;
-}
-
-function assertCanonicalSnapshotPaths(snapshot: PortableSnapshot): void {
-  if (!snapshot.files.has("format.json")) {
-    throw new GitAdapterError(
-      "Recovery snapshot is missing canonical format.json",
-    );
-  }
-  for (const path of snapshot.files.keys()) {
-    if (
-      path !== "format.json" &&
-      !/^tasks\/[0-9a-f-]+\.json$/i.test(path) &&
-      !/^recurrences\/[0-9a-f-]+\.json$/i.test(path)
-    ) {
-      throw new GitAdapterError(
-        `Recovery snapshot contains non-canonical path ${path}`,
-      );
-    }
-  }
-}
-
-async function writeBlob(
-  repositoryPath: string,
-  content: string,
-): Promise<string> {
-  const oid = await requireGit(
-    repositoryPath,
-    ["hash-object", "-w", "--stdin"],
-    content,
-  );
-  return validateObjectId(oid, "blob");
-}
-
-async function writeSubtree(
-  repositoryPath: string,
-  entries: readonly {
-    readonly name: string;
-    readonly oid: string;
-  }[],
-): Promise<string | null> {
-  if (entries.length === 0) return null;
-  const input = [...entries]
-    .sort((left, right) => left.name.localeCompare(right.name))
-    .map((entry) => {
-      if (
-        entry.name.length === 0 ||
-        entry.name.includes("/") ||
-        entry.name.includes("\t") ||
-        entry.name.includes("\n")
-      ) {
-        throw new GitAdapterError(
-          "Recovery snapshot contains an invalid tree entry name",
-        );
-      }
-      return `100644 blob ${validateObjectId(entry.oid, "blob")}\t${entry.name}\n`;
-    })
-    .join("");
-  const tree = await requireGit(
-    repositoryPath,
-    ["mktree"],
-    input,
-  );
-  return validateObjectId(tree, "tree");
-}
-
-async function writeSnapshotTree(
-  repositoryPath: string,
-  snapshot: PortableSnapshot,
-): Promise<string> {
-  assertCanonicalSnapshotPaths(snapshot);
-  const format = snapshot.files.get("format.json");
-  if (format === undefined) {
-    throw new GitAdapterError(
-      "Recovery snapshot is missing canonical format.json",
-    );
-  }
-  const formatBlob = await writeBlob(repositoryPath, format);
-  const tasks: {
-    readonly name: string;
-    readonly oid: string;
-  }[] = [];
-  const recurrences: {
-    readonly name: string;
-    readonly oid: string;
-  }[] = [];
-
-  for (const [path, value] of snapshot.files) {
-    if (path === "format.json") continue;
-    const slash = path.indexOf("/");
-    if (slash <= 0 || slash === path.length - 1) {
-      throw new GitAdapterError(
-        `Recovery snapshot contains malformed path ${path}`,
-      );
-    }
-    const directory = path.slice(0, slash);
-    const name = path.slice(slash + 1);
-    const entry = {
-      name,
-      oid: await writeBlob(repositoryPath, value),
-    };
-    if (directory === "tasks") {
-      tasks.push(entry);
-    } else if (directory === "recurrences") {
-      recurrences.push(entry);
-    } else {
-      throw new GitAdapterError(
-        `Recovery snapshot contains unsupported directory ${directory}`,
-      );
-    }
-  }
-
-  const tasksTree = await writeSubtree(repositoryPath, tasks);
-  const recurrencesTree = await writeSubtree(
-    repositoryPath,
-    recurrences,
-  );
-  const rootEntries = [
-    `100644 blob ${formatBlob}\tformat.json\n`,
-    ...(tasksTree === null
-      ? []
-      : [`040000 tree ${tasksTree}\ttasks\n`]),
-    ...(recurrencesTree === null
-      ? []
-      : [`040000 tree ${recurrencesTree}\trecurrences\n`]),
-  ].join("");
-  const root = await requireGit(
-    repositoryPath,
-    ["mktree"],
-    rootEntries,
-  );
-  return validateObjectId(root, "tree");
 }
 
 export async function writeRecoveryCandidate(

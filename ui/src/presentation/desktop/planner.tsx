@@ -13,6 +13,7 @@ export function DesktopPlanner(
   return (
     <div className="jig-planner-surface">
         <PlannerEmptyState
+          isReadOnly={props.isReadOnly}
           dates={props.displayedDates}
           tasks={props.tasks}
           onAdd={props.onAdd}
@@ -32,6 +33,7 @@ export function DesktopPlanner(
         >
           {props.displayedDates.map((date) => (
             <PlannerDateSection
+              isReadOnly={props.isReadOnly}
               key={date}
               tasks={props.tasks}
               recurrences={props.recurrences}

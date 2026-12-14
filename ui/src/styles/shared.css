@@ -258,6 +258,13 @@ body {
   border-color: transparent;
 }
 
+.jig-status-loader {
+  display: inline-grid;
+  width: var(--font-size-lg);
+  height: var(--font-size-lg);
+  place-items: center;
+}
+
 .jig-view-heading {
   display: flex;
   align-items: center;
@@ -403,6 +410,33 @@ body {
   border: var(--border-width) solid var(--jig-task-border, var(--color-border));
   border-radius: var(--radius-element);
   background: var(--jig-task-surface, var(--color-background-surface));
+}
+
+.jig-content-reconciling .jig-task-card,
+.jig-content-reconciling .jig-history-task-row {
+  position: relative;
+  overflow: hidden;
+  background: color-mix(
+    in srgb,
+    var(--jig-task-surface, var(--color-background-surface)) 97%,
+    var(--color-border-info)
+  );
+}
+
+.jig-content-reconciling .jig-task-card::after,
+.jig-content-reconciling .jig-history-task-row::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 30%,
+    color-mix(in srgb, var(--color-border-info) 16%, transparent) 50%,
+    transparent 70%
+  );
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  content: "";
+  pointer-events: none;
 }
 
 .jig-task-card:hover {

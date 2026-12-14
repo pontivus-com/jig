@@ -51,6 +51,7 @@ export interface ConfiguredPresentationProps
   extends PlannerHeaderProps,
     Omit<TaskWorkspaceOverlayProps, "workspace"> {
   readonly content: ReactNode;
+  readonly isReconciling: boolean;
   readonly planner: PlannerPresenterProps | null;
   readonly durableFeedback: ReactNode;
   readonly transientFeedback: ReactNode;

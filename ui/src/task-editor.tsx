@@ -282,6 +282,7 @@ export interface TaskEditorProps {
   readonly draft: TaskDraft;
   readonly externalError: string | null;
   readonly isSaving: boolean;
+  readonly isReadOnly: boolean;
   readonly onDraftChange: (draft: TaskDraft) => void;
   readonly onCancel: () => void;
   readonly onSave: (command: TaskCommand) => Promise<boolean>;
@@ -295,6 +296,7 @@ export function TaskEditor({
   draft,
   externalError,
   isSaving,
+  isReadOnly,
   onDraftChange,
   onCancel,
   onSave,
@@ -309,10 +311,12 @@ export function TaskEditor({
     key: K,
     value: TaskDraft[K],
   ): void => {
+    if (isReadOnly) return;
     onDraftChange({ ...draft, [key]: value });
   };
 
   const updateScheduledDate = (value: string): void => {
+    if (isReadOnly) return;
     onDraftChange({
       ...draft,
       scheduledDate: value,
@@ -326,6 +330,7 @@ export function TaskEditor({
   };
 
   const changeRepeatKind = (kind: RepeatKind): void => {
+    if (isReadOnly) return;
     const anchor =
       task?.recurrence_occurrence_date ?? draft.scheduledDate;
     onDraftChange({
@@ -360,6 +365,7 @@ export function TaskEditor({
   };
 
   const submit = async (): Promise<void> => {
+    if (isReadOnly) return;
     if (draft.title.trim().length === 0) {
       setLocalError("Title is required.");
       return;
@@ -434,6 +440,7 @@ export function TaskEditor({
           <TextInput
             label="Title"
             value={draft.title}
+            isReadOnly={isReadOnly}
             onChange={(value) => update("title", value)}
             isRequired
             hasAutoFocus={task === null}
@@ -449,6 +456,7 @@ export function TaskEditor({
           <DateInput
             label="Date"
             value={asIsoDateString(draft.scheduledDate)}
+            isDisabled={isReadOnly}
             onChange={(value) => {
               if (value !== undefined) {
                 updateScheduledDate(value);
@@ -463,6 +471,7 @@ export function TaskEditor({
             <Selector
               label="Repeat"
               value={draft.repeatKind}
+              isReadOnly={isReadOnly}
               options={REPEAT_OPTIONS}
               presentation="adaptive"
               controlClassName="jig-mobile-touch-control"
@@ -483,6 +492,7 @@ export function TaskEditor({
                 <TextInput
                   label="Every N weeks"
                   value={draft.repeatIntervalWeeks}
+                  isReadOnly={isReadOnly}
                   onChange={(value) => update("repeatIntervalWeeks", value)}
                   isRequired
                   width="100%"
@@ -504,6 +514,7 @@ export function TaskEditor({
                     {WEEKDAYS.map((weekday) => (
                       <ToggleButton
                         key={weekday}
+                        isDisabled={isReadOnly}
                         className="jig-repeat-weekday"
                         label={WEEKDAY_LABELS[weekday]}
                         isPressed={draft.repeatWeekdays.includes(weekday)}
@@ -514,6 +525,7 @@ export function TaskEditor({
                 </div>
                 <DateInput
                   label="Ends on"
+                  isDisabled={isReadOnly}
                   value={
                     draft.repeatEndDate.length === 0
                       ? undefined
@@ -532,6 +544,7 @@ export function TaskEditor({
                 <TextInput
                   label="Day of month"
                   value={draft.repeatDayOfMonth}
+                  isReadOnly={isReadOnly}
                   onChange={(value) => update("repeatDayOfMonth", value)}
                   isRequired
                   width="100%"
@@ -542,6 +555,7 @@ export function TaskEditor({
                 </span>
                 <DateInput
                   label="Ends on"
+                  isDisabled={isReadOnly}
                   value={
                     draft.repeatEndDate.length === 0
                       ? undefined
@@ -580,6 +594,7 @@ export function TaskEditor({
 
           <TimeInput
             label="Reminder"
+            isDisabled={isReadOnly}
             value={
               draft.reminderTime.length === 0
                 ? undefined
@@ -605,6 +620,7 @@ export function TaskEditor({
             />
             <SegmentedControl
               id={priorityGroupId}
+              isDisabled={isReadOnly}
               aria-labelledby={priorityLabelId}
               label="Priority"
               value={draft.priority}
@@ -636,6 +652,7 @@ export function TaskEditor({
           <TextInput
             label="Context"
             value={draft.context}
+            isReadOnly={isReadOnly}
             onChange={(value) => update("context", value)}
             isOptional
             width="100%"
@@ -646,6 +663,7 @@ export function TaskEditor({
           <TextInput
             label="Reference"
             value={draft.reference}
+            isReadOnly={isReadOnly}
             onChange={(value) => update("reference", value)}
             isOptional
             width="100%"
@@ -661,6 +679,7 @@ export function TaskEditor({
           <TextArea
             label="Notes"
             value={draft.note}
+            isReadOnly={isReadOnly}
             onChange={(value) => update("note", value)}
             isOptional
             rows={4}
@@ -680,6 +699,7 @@ export function TaskEditor({
               />
               <Button
                 type="submit"
+                isDisabled={isReadOnly}
                 label={task === null ? "Add task" : "Save"}
                 variant="primary"
                 isLoading={isSaving}

@@ -11,6 +11,7 @@ import { formatCivilDate } from "./dates";
 import { TaskActionMenu } from "./task-row";
 
 export interface HistoryViewProps {
+  readonly isReadOnly: boolean;
   readonly tasks: readonly Task[];
   readonly onSelect: (task: Task) => void;
   readonly onEdit: (task: Task) => void;
@@ -30,6 +31,7 @@ function completionTime(task: Task): string {
 }
 
 function HistoryTaskRow({
+  isReadOnly,
   task,
   onSelect,
   onEdit,
@@ -38,6 +40,7 @@ function HistoryTaskRow({
   onDelete,
 }: Readonly<{
   task: Task;
+  isReadOnly: boolean;
   onSelect: (task: Task) => void;
   onEdit: (task: Task) => void;
   onReopen: (task: Task) => Promise<boolean>;
@@ -76,6 +79,7 @@ function HistoryTaskRow({
           </time>
           <TaskActionMenu
             task={task}
+            isDisabled={isReadOnly}
             onEdit={() => onEdit(task)}
             onToggleComplete={() => {
               void onReopen(task);
@@ -92,6 +96,7 @@ function HistoryTaskRow({
 }
 
 interface HistoryTaskListProps {
+  readonly isReadOnly: boolean;
   readonly tasks: readonly Task[];
   readonly onSelect: (task: Task) => void;
   readonly onEdit: (task: Task) => void;
@@ -101,6 +106,7 @@ interface HistoryTaskListProps {
 }
 
 function HistoryTaskList({
+  isReadOnly,
   tasks,
   onSelect,
   onEdit,
@@ -121,6 +127,7 @@ function HistoryTaskList({
       {tasks.map((task) => (
         <HistoryTaskRow
           key={task.id}
+          isReadOnly={isReadOnly}
           task={task}
           onSelect={onSelect}
           onEdit={onEdit}
@@ -134,6 +141,7 @@ function HistoryTaskList({
 }
 
 export function HistoryView({
+  isReadOnly,
   tasks,
   onSelect,
   onEdit,
@@ -171,6 +179,7 @@ export function HistoryView({
                 </span>
               </div>
               <HistoryTaskList
+                isReadOnly={isReadOnly}
                 tasks={group.tasks}
                 onSelect={onSelect}
                 onEdit={onEdit}

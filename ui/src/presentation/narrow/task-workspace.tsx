@@ -20,6 +20,7 @@ export function NarrowTaskWorkspace({
   workspace,
   externalError,
   isSaving,
+  isReadOnly,
   recurrenceSeries,
   onDraftChange,
   onSave,
@@ -80,6 +81,7 @@ export function NarrowTaskWorkspace({
                 workspaceSession={workspaceSession}
                 externalError={externalError}
                 isSaving={isSaving}
+                isReadOnly={isReadOnly}
                 recurrenceSeries={recurrenceSeries}
                 onDraftChange={onDraftChange}
                 onSave={onSave}
@@ -94,6 +96,7 @@ export function NarrowTaskWorkspace({
                 formId={TASK_WORKSPACE_FORM_ID}
                 workspace={renderedWorkspace}
                 isSaving={isSaving}
+                isReadOnly={isReadOnly}
                 onDelete={onDelete}
                 onToggleComplete={onToggleComplete}
                 onClose={onClose}

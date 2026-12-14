@@ -10,10 +10,15 @@ import {
 } from "../shared/application-shell";
 
 export function NarrowConfiguredApplication(
-  props: ConfiguredPresentationProps,
+  props: ConfiguredPresentationProps & {
+    readonly pullToSyncEnabled: boolean;
+    readonly onPullToSync: () => void;
+  },
 ): React.ReactElement {
   const {
     content,
+    isReconciling,
+    isReadOnly,
     planner,
     durableFeedback,
     transientFeedback,
@@ -52,6 +57,7 @@ export function NarrowConfiguredApplication(
           className={[
             "jig-content",
             "jig-content-configured",
+            isReconciling ? "jig-content-reconciling" : "",
             props.destination === "planner"
               ? "jig-content-configured-planner"
               : "",
@@ -64,7 +70,11 @@ export function NarrowConfiguredApplication(
           onPointerDown={onContentPointerDown}
         >
           {props.destination === "planner" && planner !== null ? (
-            <NarrowPlanner {...planner} />
+            <NarrowPlanner
+              {...planner}
+              pullToSyncEnabled={props.pullToSyncEnabled}
+              onPullToSync={props.onPullToSync}
+            />
           ) : (
             content
           )}
@@ -77,6 +87,7 @@ export function NarrowConfiguredApplication(
             workspace={props.destination === "settings" ? null : workspace}
             externalError={componentProps.externalError}
             isSaving={componentProps.isSaving}
+            isReadOnly={isReadOnly}
             recurrenceSeries={componentProps.recurrenceSeries}
             onDraftChange={componentProps.onDraftChange}
             onSave={componentProps.onSave}
@@ -88,6 +99,7 @@ export function NarrowConfiguredApplication(
             <NarrowBottomNavigation
               destination={props.destination}
               showAdd
+              isTaskEditingReady={componentProps.isTaskEditingReady}
               onAdd={componentProps.onAdd}
               onNavigate={componentProps.onNavigate}
             />

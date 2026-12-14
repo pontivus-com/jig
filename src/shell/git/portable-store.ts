@@ -7,6 +7,7 @@ import {
 } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
+  portableSnapshotsEqual,
   serializeSnapshot,
   validateSnapshot,
   type PortableSnapshot,
@@ -18,7 +19,152 @@ import {
   type GitAdapterConfig,
 } from "./repository";
 
+function validateTreeObjectId(value: string, field: string): string {
+  if (!/^[0-9a-f]{40}$/.test(value)) {
+    throw new GitAdapterError(`${field} must be a Git object id`);
+  }
+  return value;
+}
+
+function assertCanonicalSnapshotPaths(snapshot: PortableSnapshot): void {
+  if (!snapshot.files.has("format.json")) {
+    throw new GitAdapterError(
+      "Portable snapshot is missing canonical format.json",
+    );
+  }
+  for (const path of snapshot.files.keys()) {
+    if (
+      path !== "format.json" &&
+      !/^tasks\/[0-9a-f-]+\.json$/i.test(path) &&
+      !/^recurrences\/[0-9a-f-]+\.json$/i.test(path)
+    ) {
+      throw new GitAdapterError(
+        `Portable snapshot contains non-canonical path ${path}`,
+      );
+    }
+  }
+}
+
+async function writeBlob(
+  repositoryPath: string,
+  content: string,
+): Promise<string> {
+  const oid = await requireGit(
+    repositoryPath,
+    ["hash-object", "-w", "--stdin"],
+    content,
+  );
+  return validateTreeObjectId(oid, "blob");
+}
+
+async function writeSubtree(
+  repositoryPath: string,
+  entries: readonly {
+    readonly name: string;
+    readonly oid: string;
+  }[],
+): Promise<string | null> {
+  if (entries.length === 0) return null;
+  const input = [...entries]
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .map((entry) => {
+      if (
+        entry.name.length === 0 ||
+        entry.name.includes("/") ||
+        entry.name.includes("\t") ||
+        entry.name.includes("\n")
+      ) {
+        throw new GitAdapterError(
+          "Portable snapshot contains an invalid tree entry name",
+        );
+      }
+      return `100644 blob ${validateTreeObjectId(entry.oid, "blob")}\t${entry.name}\n`;
+    })
+    .join("");
+  const tree = await requireGit(
+    repositoryPath,
+    ["mktree"],
+    input,
+  );
+  return validateTreeObjectId(tree, "tree");
+}
+
+export async function writeSnapshotTree(
+  repositoryPath: string,
+  snapshot: PortableSnapshot,
+): Promise<string> {
+  assertCanonicalSnapshotPaths(snapshot);
+  const format = snapshot.files.get("format.json");
+  if (format === undefined) {
+    throw new GitAdapterError(
+      "Portable snapshot is missing canonical format.json",
+    );
+  }
+  const formatBlob = await writeBlob(repositoryPath, format);
+  const tasks: {
+    readonly name: string;
+    readonly oid: string;
+  }[] = [];
+  const recurrences: {
+    readonly name: string;
+    readonly oid: string;
+  }[] = [];
+
+  for (const [path, value] of snapshot.files) {
+    if (path === "format.json") continue;
+    const slash = path.indexOf("/");
+    if (slash <= 0 || slash === path.length - 1) {
+      throw new GitAdapterError(
+        `Portable snapshot contains malformed path ${path}`,
+      );
+    }
+    const directory = path.slice(0, slash);
+    const name = path.slice(slash + 1);
+    const entry = {
+      name,
+      oid: await writeBlob(repositoryPath, value),
+    };
+    if (directory === "tasks") {
+      tasks.push(entry);
+    } else if (directory === "recurrences") {
+      recurrences.push(entry);
+    } else {
+      throw new GitAdapterError(
+        `Portable snapshot contains unsupported directory ${directory}`,
+      );
+    }
+  }
+
+  const tasksTree = await writeSubtree(repositoryPath, tasks);
+  const recurrencesTree = await writeSubtree(
+    repositoryPath,
+    recurrences,
+  );
+  const rootEntries = [
+    `100644 blob ${formatBlob}\tformat.json\n`,
+    ...(tasksTree === null
+      ? []
+      : [`040000 tree ${tasksTree}\ttasks\n`]),
+    ...(recurrencesTree === null
+      ? []
+      : [`040000 tree ${recurrencesTree}\trecurrences\n`]),
+  ].join("");
+  const root = await requireGit(
+    repositoryPath,
+    ["mktree"],
+    rootEntries,
+  );
+  return validateTreeObjectId(root, "tree");
+}
+
 export const DATA_REF = "refs/heads/jig-data";
+
+export class PortableHeadRaceError extends GitAdapterError {
+  constructor() {
+    super("Local jig-data ref changed before export");
+    this.name = "PortableHeadRaceError";
+  }
+}
 
 export interface PortableSnapshotCandidate {
   readonly head: string;
@@ -455,5 +601,55 @@ export async function writePortableSnapshot(
 ): Promise<string> {
   await ensureJigDataWorktree(config, snapshot.dataset_id);
   return commitSnapshot(config, snapshot, revision);
+}
+
+export async function writeGuardedPortableSnapshot(
+  config: GitAdapterConfig,
+  snapshot: PortableSnapshot,
+  revision: number,
+  expectedHead: string,
+): Promise<string> {
+  assertAdapterPaths(config);
+  validateTreeObjectId(expectedHead, "expected local head");
+  const current = await readCurrentPortableSnapshot(
+    config,
+    snapshot.dataset_id,
+  );
+  if (current === null || current.head !== expectedHead) {
+    throw new PortableHeadRaceError();
+  }
+  if (portableSnapshotsEqual(current.snapshot, snapshot)) {
+    const checked = await runGit(config.repository_path, [
+      "update-ref", DATA_REF, expectedHead, expectedHead,
+    ]);
+    if (checked.exit_code !== 0) {
+      throw new PortableHeadRaceError();
+    }
+    return expectedHead;
+  }
+  const tree = await writeSnapshotTree(config.repository_path, snapshot);
+  const commit = await requireGit(
+    config.repository_path,
+    [
+      "-c", "commit.gpgSign=false", "commit-tree", tree,
+      "-p", expectedHead, "-m", `Jig snapshot revision ${revision}`,
+    ],
+    undefined,
+    {
+      GIT_AUTHOR_NAME: "Jig",
+      GIT_AUTHOR_EMAIL: "jig@local.invalid",
+      GIT_COMMITTER_NAME: "Jig",
+      GIT_COMMITTER_EMAIL: "jig@local.invalid",
+    },
+  );
+  const candidate = validateTreeObjectId(commit, "export candidate");
+  const moved = await runGit(config.repository_path, [
+    "update-ref", DATA_REF, candidate, expectedHead,
+  ]);
+  if (moved.exit_code !== 0) {
+    throw new PortableHeadRaceError();
+  }
+  await resetPortableDataWorktree(config);
+  return candidate;
 }
 

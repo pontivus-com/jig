@@ -55,6 +55,7 @@ export function useTaskDragState(): TaskDragState {
 }
 
 export interface TaskDragProviderProps {
+  readonly enabled: boolean;
   readonly tasks: readonly Task[];
   readonly recurrences: readonly RecurrenceSeries[];
   readonly now: Date;
@@ -314,6 +315,7 @@ const TaskPointerSensor = PointerSensor.configure({
 });
 
 export function TaskDragProvider({
+  enabled,
   tasks,
   recurrences,
   now,
@@ -338,6 +340,15 @@ export function TaskDragProvider({
     () => () => onDragActiveChange?.(false),
     [onDragActiveChange],
   );
+
+  useEffect(() => {
+    if (enabled) return;
+    prospectiveRef.current = null;
+    pointerRef.current = null;
+    activeTaskIdRef.current = null;
+    setState(EMPTY_DRAG_STATE);
+    onDragActiveChange?.(false);
+  }, [enabled, onDragActiveChange]);
 
   const activeTask =
     state.activeTaskId === null
@@ -365,6 +376,10 @@ export function TaskDragProvider({
         }),
       ]}
       onDragStart={({ operation }) => {
+        if (!enabled) {
+          clearDrag();
+          return;
+        }
         pointerRef.current = null;
         const source = operation.source;
         const taskId = source === null ? null : String(source.id);
@@ -461,6 +476,7 @@ export function TaskDragProvider({
         clearDrag();
 
         if (
+          !enabled ||
           event.canceled ||
           source === null ||
           prospective === null ||
@@ -522,7 +538,7 @@ export interface SortableTaskRowProps
   readonly date: string;
 }
 
-export function SortableTaskRow({
+function ActiveSortableTaskRow({
   task,
   index,
   canonicalIndex,
@@ -559,6 +575,13 @@ export function SortableTaskRow({
       isDragging={sortable.isDragging}
     />
   );
+}
+
+export function SortableTaskRow(props: SortableTaskRowProps): React.ReactElement {
+  if (props.isReadOnly === true) {
+    return <TaskRow {...props} showDragHandle />;
+  }
+  return <ActiveSortableTaskRow {...props} />;
 }
 
 export interface TaskProspectiveFootprintProps {

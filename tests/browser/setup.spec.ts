@@ -431,12 +431,12 @@ test("Connect GitHub shows the provider-required code without protocol controls"
   await expect(
     page.getByRole("heading", { name: "Authorize Jig on GitHub" }),
   ).toBeVisible();
-  const copyBox = await page
-    .getByRole("button", { name: "Copy code" })
-    .boundingBox();
-  const openBox = await page
-    .getByRole("button", { name: "Open GitHub" })
-    .boundingBox();
+  const copyButton = page.getByRole("button", { name: "Copy code" });
+  const openButton = page.getByRole("button", { name: "Open GitHub" });
+  await expect(copyButton).toBeVisible();
+  await expect(openButton).toBeVisible();
+  const copyBox = await copyButton.boundingBox();
+  const openBox = await openButton.boundingBox();
   if (copyBox === null || openBox === null) {
     throw new Error("Focused narrow authorization geometry unavailable");
   }

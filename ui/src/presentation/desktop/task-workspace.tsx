@@ -19,6 +19,7 @@ export function DesktopTaskWorkspace({
   workspace,
   externalError,
   isSaving,
+  isReadOnly,
   recurrenceSeries,
   onDraftChange,
   onSave,
@@ -72,6 +73,7 @@ export function DesktopTaskWorkspace({
                 workspaceSession={workspaceSession}
                 externalError={externalError}
                 isSaving={isSaving}
+                isReadOnly={isReadOnly}
                 recurrenceSeries={recurrenceSeries}
                 onDraftChange={onDraftChange}
                 onSave={onSave}
@@ -86,6 +88,7 @@ export function DesktopTaskWorkspace({
                 formId={TASK_WORKSPACE_FORM_ID}
                 workspace={renderedWorkspace}
                 isSaving={isSaving}
+                isReadOnly={isReadOnly}
                 onDelete={onDelete}
                 onToggleComplete={onToggleComplete}
                 onClose={onClose}

@@ -25,6 +25,7 @@ import {
   reopenAndroidPortableRepository,
   uniqueAndroidRecoveryMergeBase,
   writeAndroidRecoveryCandidate,
+  writeGuardedAndroidPortableSnapshot,
   cloneAndroidPortableRepository,
   type AndroidGitEffects,
 } from "../../ui/src/native/git";
@@ -175,6 +176,30 @@ describe("Android isomorphic-git integration", () => {
       state.revision,
     );
     expect(unchangedHead).toBe(firstHead);
+  });
+
+  it("refuses a stale expected head before a guarded Android export moves jig-data", async () => {
+    const { effects } = await createLocalEffects();
+    const initial = await androidPortableHead(effects);
+    const advanced = await commitAndroidPortableSnapshot(
+      effects,
+      serializeSnapshot([canonicalTask()], DATASET_ID),
+      1,
+    );
+    const other = {
+      ...canonicalTask(),
+      title: "Stale Android export",
+    };
+    await expect(writeGuardedAndroidPortableSnapshot(
+      effects,
+      serializeSnapshot([other], DATASET_ID),
+      2,
+      initial,
+    )).rejects.toThrow(/changed before export/);
+    expect(await androidPortableHead(effects)).toBe(advanced);
+    expect((await readAndroidPortableSnapshot(effects, DATASET_ID)).tasks).toEqual([
+      canonicalTask(),
+    ]);
   });
 
   it("constructs and accepts a deterministic isolated Android recovery candidate", async () => {

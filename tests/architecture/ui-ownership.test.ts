@@ -612,7 +612,8 @@ describe("UI ownership architecture", () => {
     expect(narrow).toContain("height: 56px;");
     expect(narrow).toContain("min-width: 48px;");
     expect(narrow).toContain("min-height: 48px;");
-    expect(narrow).not.toContain("@media (max-width:");
+    expect(narrow).toContain("@media (max-width: 370px) {");
+    expect(narrow.match(/@media\s*\(max-width:/g)).toHaveLength(1);
     expect(desktop).not.toContain("@media (max-width:");
     expect(shared).not.toContain(
       "grid-template-columns: repeat(7, minmax(10rem, 1fr))",

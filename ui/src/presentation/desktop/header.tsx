@@ -37,6 +37,7 @@ export function DesktopConfiguredHeader(
             variant="primary"
             size="sm"
             onClick={props.onAdd}
+            isDisabled={!props.isTaskEditingReady}
           />
         ) : null}
         <DestinationNav

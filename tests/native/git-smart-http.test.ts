@@ -77,6 +77,7 @@ import {
   reopenAndroidPortableRepository,
   uniqueAndroidRecoveryMergeBase,
   writeAndroidRecoveryCandidate,
+  writeGuardedAndroidPortableSnapshot,
   type AndroidGitEffects,
 } from "../../ui/src/native/git";
 import {
@@ -372,6 +373,54 @@ afterEach(async () => {
 });
 
 describe("Android Git smart-HTTP feasibility", () => {
+  it("reuses one pack read while validating a complete fetched snapshot", async () => {
+    const { remoteUrl } = await fixture();
+    const seed = join(root ?? "", "seed");
+    const tasks = Array.from({ length: 24 }, (_, index) =>
+      task(
+        `018f47f0-7b5c-7d4d-8e2b-${index.toString(16).padStart(12, "0")}`,
+        `Packed Task ${index}`,
+        index,
+      ),
+    );
+    await writeSnapshot(seed, serializeSnapshot(tasks, DATASET_ID));
+    await runGit(seed, ["add", "tasks"]);
+    await runGit(seed, ["commit", "-m", "Add packed Jig Tasks"]);
+    await runGit(seed, ["push", "origin", "jig-data"]);
+
+    const httpPort = server?.port;
+    if (httpPort === undefined) {
+      throw new Error("Fixture HTTP server did not start");
+    }
+    const { port } = fakeFilesystem();
+    let packReads = 0;
+    const effects: AndroidGitEffects = {
+      fs: createAndroidGitFilesystem({
+        ...port,
+        readFile: async (options) => {
+          if (options.path.endsWith(".pack")) packReads += 1;
+          return port.readFile(options);
+        },
+      }),
+      http: createAndroidGitHttpClient(nativeHttpFor(httpPort)),
+      dir: ANDROID_GIT_WORKTREE,
+    };
+    await cloneAndroidPortableRepository(
+      effects,
+      remoteUrl,
+      async () => PASSWORD,
+    );
+    const head = await androidPortableHead(effects);
+    packReads = 0;
+    const snapshot = await readAndroidSnapshotAtOid(
+      effects,
+      head,
+      DATASET_ID,
+    );
+    expect(snapshot.tasks).toStrictEqual(tasks);
+    expect(packReads).toBeLessThanOrEqual(2);
+  });
+
   it("clones, commits, pushes, restarts and fetches through the selected adapter without touching unrelated content", async () => {
     const { remote, remoteUrl } = await fixture();
     const port = server?.port;
@@ -882,6 +931,178 @@ describe("Android Git smart-HTTP feasibility", () => {
     }
   });
 
+  it("exports pending Android SQLite over already-diverged related heads before recovery", async () => {
+    const { remote, remoteUrl } = await fixture();
+    const port = server?.port;
+    if (port === undefined || root === null) {
+      throw new Error("Fixture HTTP server did not start");
+    }
+    const desktop = join(root, "pending-diverged-desktop");
+    await runGit(root, ["clone", remote, desktop]);
+    const installed = await initializeRepositoryInstallation({
+      repository_path: desktop,
+      http_port: 47831,
+      config_path: join(root, "pending-diverged-desktop-config.json"),
+    });
+    const desktopDb = await openDatabase(installed.sqlite_path);
+    const desktopSync = createSyncController(desktopDb, {
+      repository_path: desktop,
+    });
+    const { port: filesystemPort } = fakeFilesystem();
+    const androidEffects: AndroidGitEffects = {
+      fs: createAndroidGitFilesystem(filesystemPort),
+      http: createAndroidGitHttpClient(nativeHttpFor(port)),
+      dir: ANDROID_GIT_WORKTREE,
+    };
+    const credential = async (): Promise<string> => PASSWORD;
+    await cloneAndroidPortableRepository(androidEffects, remoteUrl, credential);
+    const androidDb = await initializeDatabase(
+      join(root, "pending-diverged-android.sqlite"),
+      DATASET_ID,
+    );
+    const androidSync = createAndroidSyncController(
+      androidDb,
+      androidEffects,
+      credential,
+    );
+    try {
+      await desktopSync.start();
+      await androidSync.start();
+      await desktopSync.trigger();
+      await androidSync.trigger();
+      await applyTaskCommand(
+        androidDb,
+        { type: "create", title: "Android committed", scheduled_date: "2026-11-18" },
+        (await readCanonicalState(androidDb)).revision,
+        "2026-11-18T05:30:00.000Z",
+        () => "018f47f0-7b5c-7d4d-8e2b-9c3aa11f4060",
+      );
+      const committed = await readCanonicalState(androidDb);
+      const localHead = await commitAndroidPortableSnapshot(
+        androidEffects,
+        serializeSnapshot(committed.tasks, DATASET_ID, committed.recurrences),
+        committed.revision,
+      );
+      await markExported(androidDb, committed.revision, localHead);
+      await applyTaskCommand(
+        desktopDb,
+        { type: "create", title: "Desktop remote", scheduled_date: "2026-11-19" },
+        (await readCanonicalState(desktopDb)).revision,
+        "2026-11-18T05:31:00.000Z",
+        () => "018f47f0-7b5c-7d4d-8e2b-9c3aa11f4061",
+      );
+      desktopSync.notifyMutation();
+      await desktopSync.trigger();
+      await applyTaskCommand(
+        androidDb,
+        { type: "create", title: "Android pending", scheduled_date: "2026-11-20" },
+        (await readCanonicalState(androidDb)).revision,
+        "2026-11-18T05:32:00.000Z",
+        () => "018f47f0-7b5c-7d4d-8e2b-9c3aa11f4062",
+      );
+      expect(await synchronizationPending(androidDb)).toBe(true);
+      await expect(androidSync.trigger()).resolves.toMatchObject({
+        local_git: "committed",
+        remote: { state: "synchronized" },
+      });
+      expect(androidSync.diagnostics()).toMatchObject({
+        phase: "idle",
+        reason: null,
+        recovery_attempted: true,
+        recovery_outcome: "accepted",
+      });
+      expect((await readCanonicalState(androidDb)).tasks.map((task) => task.title).sort()).toEqual([
+        "Android committed", "Android pending", "Desktop remote",
+      ]);
+      const finalHead = await androidPortableHead(androidEffects);
+      expect(await runGit(root, ["--git-dir", remote, "rev-parse", "jig-data"])).toBe(finalHead);
+      await expect(androidSync.trigger()).resolves.toMatchObject({
+        remote: { state: "synchronized" },
+      });
+      expect(await androidPortableHead(androidEffects)).toBe(finalHead);
+    } finally {
+      desktopSync.stop();
+      androidSync.stop();
+      await desktopDb.close();
+      await androidDb.close();
+    }
+  });
+
+  it("resumes an Android export after its local ref moved but before SQLite export bookkeeping", async () => {
+    const { remote, remoteUrl } = await fixture();
+    const port = server?.port;
+    if (port === undefined || root === null) {
+      throw new Error("Fixture HTTP server did not start");
+    }
+    const { port: filesystemPort } = fakeFilesystem();
+    const effects: AndroidGitEffects = {
+      fs: createAndroidGitFilesystem(filesystemPort),
+      http: createAndroidGitHttpClient(nativeHttpFor(port)),
+      dir: ANDROID_GIT_WORKTREE,
+    };
+    const credential = async (): Promise<string> => PASSWORD;
+    await cloneAndroidPortableRepository(effects, remoteUrl, credential);
+    const db = await initializeDatabase(
+      join(root, "interrupted-export-android.sqlite"),
+      DATASET_ID,
+    );
+    try {
+      const baseHead = await androidPortableHead(effects);
+      await markExported(db, 0, baseHead);
+      await applyTaskCommand(
+        db,
+        { type: "create", title: "Durable before crash", scheduled_date: "2026-11-18" },
+        0,
+        "2026-11-18T05:35:00.000Z",
+        () => "018f47f0-7b5c-7d4d-8e2b-9c3aa11f4063",
+      );
+      const state = await readCanonicalState(db);
+      const exportedHead = await writeGuardedAndroidPortableSnapshot(
+        effects,
+        serializeSnapshot(state.tasks, DATASET_ID, state.recurrences),
+        state.revision,
+        baseHead,
+      );
+      expect(await synchronizationPending(db)).toBe(true);
+      const guardedPort = {
+        ...filesystemPort,
+        writeFile: async (
+          options: Parameters<typeof filesystemPort.writeFile>[0],
+        ): ReturnType<typeof filesystemPort.writeFile> => {
+          if (
+            options.path === "repository/format.json" ||
+            options.path.startsWith("repository/tasks/") ||
+            options.path.startsWith("repository/recurrences/")
+          ) {
+            throw new Error(
+              "Restart reconciliation must not rewrite the portable worktree",
+            );
+          }
+          return filesystemPort.writeFile(options);
+        },
+      };
+      const restartedEffects = {
+        ...effects,
+        fs: createAndroidGitFilesystem(guardedPort),
+      };
+      const controller = createAndroidSyncController(db, restartedEffects, credential);
+      try {
+        await controller.start();
+        expect(await synchronizationPending(db)).toBe(false);
+        await expect(controller.trigger()).resolves.toMatchObject({
+          local_git: "committed",
+          remote: { state: "synchronized" },
+        });
+        expect(await androidPortableHead(restartedEffects)).toBe(exportedHead);
+        expect(await runGit(root, ["--git-dir", remote, "rev-parse", "jig-data"])).toBe(exportedHead);
+      } finally {
+        controller.stop();
+      }
+    } finally {
+      await db.close();
+    }
+  });
+
   it("resumes Android recovery after SQLite adoption and before the local ref move", async () => {
     const { remote, remoteUrl } = await fixture();
     const port = server?.port;
@@ -1108,7 +1329,9 @@ describe("Android Git smart-HTTP feasibility", () => {
     }
   });
 
-  it("exports pending Android state before remote-ahead classification and resolves the resulting real cross-runtime semantic conflict", async () => {
+  it.each([false, true])(
+    "exports pending Android state with already-diverged heads=%s and resolves the real semantic conflict",
+    async (alreadyDiverged) => {
     const { remote, remoteUrl } = await fixture();
     const port = server?.port;
     if (port === undefined || root === null) {
@@ -1198,6 +1421,22 @@ describe("Android Git smart-HTTP feasibility", () => {
         androidBaseRevision,
         "2026-11-18T06:02:00.000Z",
       );
+      if (alreadyDiverged) {
+        const committed = await readCanonicalState(androidDb);
+        const committedHead = await commitAndroidPortableSnapshot(
+          androidEffects,
+          serializeSnapshot(committed.tasks, DATASET_ID, committed.recurrences),
+          committed.revision,
+        );
+        await markExported(androidDb, committed.revision, committedHead);
+        await applyTaskCommand(
+          androidDb,
+          { type: "create", title: "Android additional pending", scheduled_date: "2026-11-19" },
+          committed.revision,
+          "2026-11-18T06:02:30.000Z",
+          () => "018f47f0-7b5c-7d4d-8e2b-9c3aa11f4051",
+        );
+      }
       expect(await synchronizationPending(androidDb)).toBe(true);
 
       await expect(desktopSync.trigger()).resolves.toMatchObject({
@@ -1384,7 +1623,8 @@ describe("Android Git smart-HTTP feasibility", () => {
       await desktopDb.close();
       await androidDb.close();
     }
-  });
+    },
+  );
 
   it("initializes only jig-data when the selected repository has no portable branch", async () => {
     const { remote, remoteUrl } = await fixture({

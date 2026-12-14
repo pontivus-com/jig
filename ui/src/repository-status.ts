@@ -1,5 +1,16 @@
 import type { IconColor, IconName } from "@astryxdesign/core/Icon";
-import type { ServiceStatus } from "../../src/protocol/runtime";
+import type { Diagnostics, ServiceStatus } from "../../src/protocol/runtime";
+
+export function isRemoteReconciliationActive(
+  diagnostics: Diagnostics | null,
+): boolean {
+  const synchronization = diagnostics?.synchronization;
+  if (synchronization === undefined || synchronization.reason !== null) {
+    return false;
+  }
+  return synchronization.phase === "adopt-remote" ||
+    synchronization.phase === "recover-divergence";
+}
 
 export type RepositoryStatusKey =
   | "local-only"
@@ -167,14 +178,20 @@ export function repositoryStatusPresentation(
   status: ServiceStatus | null,
   options: RepositoryStatusPresentationOptions = {},
 ): RepositoryStatusPresentation {
+  if (options.initialSync === true) {
+    return {
+      key: "pending",
+      label: "Reconciling",
+      message: "Jig is checking the latest planning data.",
+      icon: "info",
+      iconColor: "secondary",
+    };
+  }
   if (status === null) {
     return {
       key: "unknown",
-      label: options.initialSync === true ? "Checking" : "Status",
-      message:
-        options.initialSync === true
-          ? "Jig is checking synchronization in the background."
-          : "Synchronization status is unavailable.",
+      label: "Status",
+      message: "Synchronization status is unavailable.",
       icon: "info",
       iconColor: "secondary",
     };

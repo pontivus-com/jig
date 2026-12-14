@@ -54,12 +54,27 @@ export type WritePersistedPortableSnapshot = (
   revision: number,
 ) => Promise<string>;
 
+export class ExportHeadMismatchError extends Error {
+  constructor() {
+    super("Portable head differs from the last exported SQLite snapshot");
+    this.name = "ExportHeadMismatchError";
+  }
+}
+
 export async function exportCanonicalPortableSnapshot(
   db: JigSqlConnection,
   writeSnapshot: WritePersistedPortableSnapshot,
+  expectedHead?: string,
 ): Promise<string> {
   const state = await readCanonicalState(db);
   const metadata = await readMetadata(db);
+  if (
+    expectedHead !== undefined &&
+    metadata.last_exported_head !== null &&
+    metadata.last_exported_head !== expectedHead
+  ) {
+    throw new ExportHeadMismatchError();
+  }
   const head = await writeSnapshot(
     serializeSnapshot(
       state.tasks,

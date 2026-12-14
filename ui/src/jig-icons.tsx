@@ -7,7 +7,7 @@ import {
 } from "@astryxdesign/core/Icon";
 import { useThemeName } from "@astryxdesign/core/theme";
 
-export type JigIconName = "add" | "history" | "edit" | "delete" | "drag";
+export type JigIconName = "add" | "history" | "edit" | "delete" | "drag" | "refresh";
 
 export const JIG_ICON_KEYS = {
   add: "jig:add",
@@ -15,6 +15,7 @@ export const JIG_ICON_KEYS = {
   edit: "jig:edit",
   delete: "jig:delete",
   drag: "jig:drag",
+  refresh: "jig:refresh",
 } as const satisfies Record<JigIconName, NamespacedIconName>;
 
 type Glyph = (props: SVGProps<SVGSVGElement>) => React.JSX.Element;
@@ -64,6 +65,12 @@ const FALLBACK_GLYPHS: Record<JigIconName, Glyph> = {
     "M16 12h.01",
     "M8 17h.01",
     "M16 17h.01",
+  ]),
+  refresh: glyph([
+    "M20 11a8 8 0 0 0-13.66-4.66L4 9",
+    "M4 4v5h5",
+    "M4 13a8 8 0 0 0 13.66 4.66L20 15",
+    "M20 20v-5h-5",
   ]),
 };
 
