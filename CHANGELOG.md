@@ -4,7 +4,7 @@ All notable Jig changes are recorded here. Release versions follow Semantic Vers
 
 ## [Unreleased]
 
-Target release: 1.1.3
+## [1.1.3] - 2026-12-14
 
 ### Fixed
 

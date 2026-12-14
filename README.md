@@ -127,18 +127,18 @@ jig uninstall       # remove runtime/configuration; preserve repo planning data
 
 ## Release status
 
-Jig **1.1.2** is the current corrective patch release over v1.1.1.
+Jig **1.1.3** is the current corrective patch release over v1.1.2.
 
-The release strengthens synchronization continuity and diagnostics, adds bounded recovery for provably related Jig-owned portable-history divergence and the governed in-app semantic-conflict resolver, and keeps unsafe or ambiguous repository states non-destructive. The historical ordinary Desktop synchronization concern was not reproduced by the permanent upgraded reproduction, so this release does not claim or introduce a speculative causal Desktop sync fix.
+The release corrects a synchronization stall when unsynchronized SQLite changes coexist with a remote advance or related divergence. Linux and Android export once against the observed local Jig head, reobserve the result, and use the existing validated recovery or in-app conflict resolver. Unsafe states still stop without a force push.
 
-The application presentation was also corrected across the governed desktop/narrow surfaces: distinct chrome/Planner/Task theme roles, full-height Planner ownership, real Task-card drag placement with projected reflow, viewport-appropriate operational feedback, and the shared slower motion scale are now certified across the supported presentation matrix.
+During reconciliation, Desktop and Android keep saved cards visible and available for reading and scrolling while blocking edits until canonical state is refreshed. Android adds a cancellable Planner pull-to-sync gesture, a compact header, and recognizable two-arrow sync indicators.
 
-Release governance now explicitly carries the implementation-to-publication handoff. A merged implementation candidate is not treated as a release; the dedicated `release/vX.Y.Z` transition and permanent Release workflow remain the only publication path.
+The release also includes the accumulated Android APK signing and distribution corrections. The GitHub Actions release path certifies and signs the Android APK alongside the Linux bundles; no app-store publication is part of this release.
 
-The governed public asset matrix now includes Linux x64/arm64 plus a GitHub-Actions-signed `jig-android.apk`. v1.1.2 is the first version covered by this rule and its Android asset is completed through the bounded immutable-tag completion path in the permanent Release workflow. No Android app-store/repository publication is part of the release path.
+Release publication still requires the separate metadata PR, exact-commit certification, immutable tag, published GitHub Release and complete asset matrix in the canonical release process.
 
-- [v1.1.2 release notes](docs/releases/v1.1.2.md)
-- [v1.1.2 implementation evidence](docs/evidence/v1.1.2/README.md)
+- [v1.1.3 release notes](docs/releases/v1.1.3.md)
+- [v1.1.3 corrective investigation and certification](docs/implementation/v1.1.3-sync-corrective-implementation-plan.md)
 - [release process, validity contract and asset matrix](docs/releases/README.md)
 - [changelog](CHANGELOG.md)
 
