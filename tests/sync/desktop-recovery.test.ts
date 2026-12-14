@@ -22,10 +22,12 @@ import {
   jigDataConflictKey,
 } from "../../src/core/synchronization-recovery";
 import { exportCanonicalPortableSnapshot } from "../../src/persistence/synchronization";
+import { synchronizationPending } from "../../src/persistence/synchronization";
 import {
   ensurePortableData,
   readCurrentPortableSnapshot,
   writePortableSnapshot,
+  writeGuardedPortableSnapshot,
 } from "../../src/shell/git/portable-store";
 import { readRecoveryCandidateHead } from "../../src/shell/git/recovery";
 import { runGit } from "../../src/shell/git/process";
@@ -38,6 +40,8 @@ const LOCAL_TASK_ID =
   "018f47f0-7b5c-7d4d-8e2b-000000008101";
 const REMOTE_TASK_ID =
   "018f47f0-7b5c-7d4d-8e2b-000000008102";
+const PENDING_TASK_ID =
+  "018f47f0-7b5c-7d4d-8e2b-000000008103";
 
 const roots: string[] = [];
 let db: JigSqlConnection | null = null;
@@ -77,7 +81,49 @@ afterEach(async () => {
 });
 
 describe("Desktop related-divergence recovery", () => {
-  it("reconciles two valid sibling Jig snapshots without touching the user branch", async () => {
+  it("resumes a Linux export after jig-data moved but before SQLite export bookkeeping", async () => {
+    const repository = await mkdtemp(join(tmpdir(), "jig-export-restart-"));
+    roots.push(repository);
+    await git(repository, ["init"]);
+    const adapter = { repository_path: repository } as const;
+    await ensurePortableData(adapter, DATASET_ID);
+    const initial = await readCurrentPortableSnapshot(adapter, DATASET_ID);
+    if (initial === null) throw new Error("expected initial Jig snapshot");
+    await mkdir(join(repository, ".jig", "local"), { recursive: true });
+    db = await initializeDatabase(
+      join(repository, ".jig", "local", "jig.sqlite"),
+      DATASET_ID,
+    );
+    await markExported(db, 0, initial.head);
+    await applyTaskCommand(
+      db,
+      { type: "create", title: "Durable before restart", scheduled_date: "2026-11-22" },
+      0,
+      "2026-11-22",
+      "2026-11-22T12:00:00.000Z",
+      () => LOCAL_TASK_ID,
+    );
+    const state = await readCanonicalState(db);
+    const movedHead = await writeGuardedPortableSnapshot(
+      adapter,
+      serializeSnapshot(state.tasks, DATASET_ID, state.recurrences),
+      state.revision,
+      initial.head,
+    );
+    expect(await synchronizationPending(db)).toBe(true);
+    const controller = createSyncController(db, adapter);
+    expect(await controller.trigger()).toMatchObject({
+      local_git: "committed",
+      remote: { state: "not-configured" },
+    });
+    expect(await synchronizationPending(db)).toBe(false);
+    expect((await readCurrentPortableSnapshot(adapter, DATASET_ID))?.head).toBe(movedHead);
+    controller.stop();
+  });
+
+  it.each([false, true])(
+    "reconciles related sibling Jig snapshots with pending SQLite=%s without touching the user branch",
+    async (pendingSqlite) => {
     const repository = await mkdtemp(
       join(tmpdir(), "jig-recovery-repository-"),
     );
@@ -190,6 +236,21 @@ describe("Desktop related-divergence recovery", () => {
     ]);
     expect(remoteHeadBeforeRecovery).not.toBe(localHead);
 
+    if (pendingSqlite) {
+      await applyTaskCommand(
+        db,
+        {
+          type: "create",
+          title: "Local pending change",
+          scheduled_date: "2026-11-24",
+        },
+        (await readCanonicalState(db)).revision,
+        "2026-11-24",
+        "2026-11-22T12:20:00.000Z",
+        () => PENDING_TASK_ID,
+      );
+    }
+
     const controller = createSyncController(
       db,
       { repository_path: repository },
@@ -211,6 +272,7 @@ describe("Desktop related-divergence recovery", () => {
     ).toEqual([
       "Local sibling change",
       "Remote sibling change",
+      ...(pendingSqlite ? ["Local pending change"] : []),
     ]);
     const recovered = await readCurrentPortableSnapshot(
       adapter,
@@ -237,8 +299,15 @@ describe("Desktop related-divergence recovery", () => {
     expect(
       await readFile(join(repository, "user-content.txt"), "utf8"),
     ).toBe("unrelated user content\n");
+    const finalHead = recovered.head;
+    expect(await controller.trigger()).toMatchObject({
+      local_git: "committed",
+      remote: { state: "synchronized" },
+    });
+    expect((await readCurrentPortableSnapshot(adapter, DATASET_ID))?.head).toBe(finalHead);
     controller.stop();
-  });
+    },
+  );
 
   it("exposes and resolves an eligible Desktop semantic conflict through the shared policy", async () => {
     const repository = await mkdtemp(

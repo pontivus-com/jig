@@ -18,6 +18,7 @@ import {
   ensurePortableData,
   readCurrentPortableSnapshot,
   writePortableSnapshot,
+  writeGuardedPortableSnapshot,
 } from "../../src/shell/git/portable-store";
 import {
   inspectSynchronizationAuthority,
@@ -439,6 +440,32 @@ describe("isolated jig-data adapter", () => {
     expect(
       (await readCurrentPortableSnapshot(config, DATASET_ID))?.head,
     ).toBe(concurrentHead);
+  });
+
+  it("refuses a stale expected head before a guarded export moves jig-data", async () => {
+    const repo = await fixture();
+    const config = { repository_path: repo } as const;
+    await ensurePortableData(config, DATASET_ID);
+    const initial = await readCurrentPortableSnapshot(config, DATASET_ID);
+    if (initial === null) throw new Error("expected initial snapshot");
+    const advanced = await writePortableSnapshot(
+      config,
+      serializeSnapshot([task()], DATASET_ID),
+      1,
+    );
+    const other = {
+      ...task(),
+      id: "018f47f0-7b5c-7d4d-8e2b-9c3aa11f0102",
+      title: "Stale export",
+    };
+    await expect(writeGuardedPortableSnapshot(
+      config,
+      serializeSnapshot([other], DATASET_ID),
+      2,
+      initial.head,
+    )).rejects.toThrow(/changed before export/);
+    expect((await readCurrentPortableSnapshot(config, DATASET_ID))?.head).toBe(advanced);
+    expect(await git(repo, ["rev-parse", "HEAD"])).not.toBe(advanced);
   });
 
   it("retains Git-owned remote-head evidence when the remote branch is deleted or rewritten", async () => {

@@ -54,10 +54,18 @@ export type SynchronizationDecision =
   | { readonly kind: "synchronized" }
   | { readonly kind: "adopt-remote" }
   | { readonly kind: "push-local" }
+  | { readonly kind: "export-local-first" }
   | {
       readonly kind: "attention";
       readonly reason: SynchronizationFailureReason;
     };
+
+export function decideExportFirstAction(
+  mayPush: boolean,
+  alreadyExported: boolean,
+): "export" | "defer" {
+  return mayPush && !alreadyExported ? "export" : "defer";
+}
 
 export function decideSynchronization(
   facts: SynchronizationFacts,
@@ -91,12 +99,14 @@ export function decideSynchronization(
         : { kind: "synchronized" };
     case "remote-ahead":
       return facts.local_pending
-        ? { kind: "attention", reason: "diverged" }
+        ? { kind: "export-local-first" }
         : { kind: "adopt-remote" };
     case "local-ahead":
       return { kind: "push-local" };
     case "diverged":
-      return { kind: "attention", reason: "diverged" };
+      return facts.local_pending
+        ? { kind: "export-local-first" }
+        : { kind: "attention", reason: "diverged" };
     case "unknown":
       return { kind: "attention", reason: "ancestry-unknown" };
   }

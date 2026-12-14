@@ -5,6 +5,7 @@ import {
 } from "../../../src/persistence/sqlite";
 import {
   adoptObservedSynchronizationRemote,
+  ExportHeadMismatchError,
   exportCanonicalPortableSnapshot,
   finishInterruptedSynchronizationAdoption,
   reconcilePersistedPortableSnapshot,
@@ -19,6 +20,7 @@ import {
 } from "../../../src/protocol/runtime";
 import {
   decideSynchronization,
+  decideExportFirstAction,
   synchronizationFailureSummary,
   SYNCHRONIZATION_MUTATION_DEBOUNCE_MS,
   type SynchronizationFailureReason,
@@ -42,7 +44,8 @@ import {
   androidRecoveryCandidateParents,
   androidRecoveryCommitterTimestampSeconds,
   androidSynchronizationRemote,
-  commitAndroidPortableSnapshot,
+  writeGuardedAndroidPortableSnapshot,
+  AndroidPortableHeadRaceError,
   compareAndSetAndroidPortableHead,
   deleteAndroidRecoveryCandidate,
   observeAndroidPortableRemote,
@@ -263,6 +266,14 @@ export function createAndroidSyncController(
     }
   };
 
+  const schedulePending = (): void => {
+    if (stopped) return;
+    clearTimer();
+    timer = setTimeout(() => {
+      void trigger();
+    }, SYNCHRONIZATION_MUTATION_DEBOUNCE_MS);
+  };
+
   const isPending = (): Promise<boolean> =>
     synchronizationPending(database);
 
@@ -313,17 +324,26 @@ export function createAndroidSyncController(
       }),
     );
 
-  const exportCurrent = async (): Promise<void> => {
+  const exportCurrent = async (observedHead?: string): Promise<void> => {
+    const expectedHead = observedHead ?? await androidPortableHead(effects);
     await exportCanonicalPortableSnapshot(
       database,
       (snapshot, revision) =>
-        commitAndroidPortableSnapshot(
+        writeGuardedAndroidPortableSnapshot(
           effects,
           snapshot,
           revision,
+          expectedHead,
         ),
+      expectedHead,
     );
   };
+
+  const exportFailureReason = (error: unknown): SynchronizationFailureReason =>
+    error instanceof AndroidPortableHeadRaceError ||
+    error instanceof ExportHeadMismatchError
+      ? "ref-race"
+      : "local-export-failed";
 
   const observe = async (
     phase:
@@ -792,6 +812,7 @@ export function createAndroidSyncController(
   const processObservation = async (
     observed: ObservedAndroidRemote,
     mayPush: boolean,
+    exportedFirst = false,
   ): Promise<RepositorySynchronizationStatus | null> => {
     const { observation } = observed;
     beginPhase("classify");
@@ -800,31 +821,46 @@ export function createAndroidSyncController(
       observationFacts(observation, localPending),
     );
 
-    if (decision.kind === "attention") {
-      if (
-        decision.reason === "diverged" &&
-        mayPush &&
-        localPending &&
-        observation.state === "present" &&
-        observation.lineage === "remote-ahead"
-      ) {
-        try {
-          beginPhase("export-local");
-          await exportCurrent();
-          return processObservation(
-            await observe("verify-remote"),
-            true,
-          );
-        } catch (error) {
-          recordFailure(
-            "export-local",
-            "local-export-failed",
-            true,
-            error,
-          );
-          return setRemoteState("pending", "issue");
-        }
+    if (decision.kind === "export-local-first") {
+      if (decideExportFirstAction(mayPush, exportedFirst) === "defer") {
+        schedulePending();
+        return setRemoteState("pending");
       }
+      try {
+        beginPhase("export-local");
+        await exportCurrent(observation.local_head);
+      } catch (error) {
+        recordFailure(
+          "export-local",
+          exportFailureReason(error),
+          true,
+          error,
+        );
+        schedulePending();
+        return setRemoteState("pending", "issue");
+      }
+      if (await isPending()) {
+        schedulePending();
+        return setRemoteState("pending");
+      }
+      try {
+        return processObservation(
+          await observe("verify-remote"),
+          true,
+          true,
+        );
+      } catch (error) {
+        recordFailure(
+          "verify-remote",
+          androidAdapterFailureReason(error),
+          true,
+          error,
+        );
+        return setRemoteState("sync-issue");
+      }
+    }
+
+    if (decision.kind === "attention") {
       if (
         decision.reason === "diverged" &&
         mayPush &&
@@ -837,6 +873,7 @@ export function createAndroidSyncController(
         return processObservation(
           await observe("verify-remote"),
           true,
+          exportedFirst,
         );
       }
       currentConflictCase = null;
@@ -890,16 +927,21 @@ export function createAndroidSyncController(
 
     try {
       if (await isPending()) {
+        if (exportedFirst) {
+          schedulePending();
+          return setRemoteState("pending");
+        }
         beginPhase("export-local");
-        await exportCurrent();
+        await exportCurrent(observation.local_head);
       }
     } catch (error) {
       recordFailure(
         "export-local",
-        "local-export-failed",
+        exportFailureReason(error),
         true,
         error,
       );
+      schedulePending();
       return setRemoteState("pending", "issue");
     }
 
@@ -1306,11 +1348,7 @@ export function createAndroidSyncController(
     resolveSynchronizationConflict,
     notifyMutation: () => {
       void setRemoteState("pending");
-      if (stopped) return;
-      clearTimer();
-      timer = setTimeout(() => {
-        void trigger();
-      }, SYNCHRONIZATION_MUTATION_DEBOUNCE_MS);
+      schedulePending();
     },
     trigger,
   };

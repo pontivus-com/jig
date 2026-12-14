@@ -36,6 +36,8 @@ const LOCAL_TASK_ID =
   "018f47f0-7b5c-7d4d-8e2b-000000000301";
 const REMOTE_TASK_ID =
   "018f47f0-7b5c-7d4d-8e2b-000000000302";
+const PENDING_TASK_ID =
+  "018f47f0-7b5c-7d4d-8e2b-000000000303";
 
 const roots: string[] = [];
 let db: JigSqlConnection | null = null;
@@ -94,7 +96,9 @@ afterEach(async () => {
 });
 
 describe("Desktop synchronization reproduction evidence", () => {
-  it("keeps the upgraded system-Git controller synchronized across publish, local change, restart and remote fast-forward", async () => {
+  it.each([false, true])(
+    "keeps the system-Git controller synchronized after remote fast-forward with pending SQLite=%s",
+    async (pendingSqlite) => {
     const repository = await mkdtemp(
       join(tmpdir(), "jig-desktop-repro-repository-"),
     );
@@ -219,6 +223,21 @@ describe("Desktop synchronization reproduction evidence", () => {
     await git(writer, ["commit", "-m", "Remote fast-forward"]);
     await git(writer, ["push", "origin", "jig-data"]);
 
+    if (pendingSqlite) {
+      await applyTaskCommand(
+        db,
+        {
+          type: "create",
+          title: "Desktop pending",
+          scheduled_date: "2026-11-23",
+        },
+        localState.revision,
+        "2026-11-22",
+        "2026-11-22T12:05:00.000Z",
+        () => PENDING_TASK_ID,
+      );
+    }
+
     expect(await restartedController.trigger()).toMatchObject({
       local_git: "committed",
       remote: { state: "synchronized" },
@@ -228,6 +247,7 @@ describe("Desktop synchronization reproduction evidence", () => {
     ).toEqual([
       "Desktop local change",
       "Remote fast-forward",
+      ...(pendingSqlite ? ["Desktop pending"] : []),
     ]);
     expect(await readMetadata(db)).toMatchObject({
       pending_sync: false,
@@ -239,5 +259,6 @@ describe("Desktop synchronization reproduction evidence", () => {
       attempt_count: 0,
     });
     restartedController.stop();
-  });
+    },
+  );
 });

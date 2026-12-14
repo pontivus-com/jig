@@ -208,6 +208,60 @@ describe("related Jig-data reconciliation", () => {
     expect(jigDataConflictKey(conflict)).toBe(`task:${A}`);
   });
 
+  it.each([
+    ["later local timestamp", "2026-11-22T03:00:00.000Z", "2026-11-22T02:00:00.000Z"],
+    ["later remote timestamp", "2026-11-22T01:00:00.000Z", "2026-11-22T03:00:00.000Z"],
+    ["tied timestamps", "2026-11-22T02:00:00.000Z", "2026-11-22T02:00:00.000Z"],
+  ])("keeps independently edited records in the resolver with %s", (_label, localTime, remoteTime) => {
+    const base = task(A, "Base", 0);
+    const result = reconcileRelatedPortableSnapshots(
+      snapshot([base]),
+      snapshot([task(A, "Local", 0, { updated_at: localTime })]),
+      snapshot([task(A, "Remote", 0, { updated_at: remoteTime })]),
+    );
+    expect(result.kind).toBe("semantic-conflict");
+    if (result.kind !== "semantic-conflict") return;
+    expect(result.conflicts).toMatchObject([{
+      kind: "task",
+      task_id: A,
+      local: { title: "Local" },
+      remote: { title: "Remote" },
+    }]);
+  });
+
+  it("automatically applies a one-sided deletion without a timestamp", () => {
+    const result = reconcileRelatedPortableSnapshots(
+      snapshot([task(A, "Base", 0)]),
+      snapshot([]),
+      snapshot([task(A, "Base", 0)]),
+    );
+    expect(result.kind).toBe("resolved");
+    if (result.kind !== "resolved") return;
+    expect(result.snapshot.tasks).toEqual([]);
+  });
+
+  it("does not use a later rollover or reorder timestamp to override an independent edit", () => {
+    const baseA = task(A, "Base A", 0);
+    const baseB = task(B, "Base B", 1);
+    const result = reconcileRelatedPortableSnapshots(
+      snapshot([baseA, baseB]),
+      snapshot([
+        task(A, "Base A", 1, { updated_at: "2026-11-22T04:00:00.000Z" }),
+        task(B, "Base B", 0, { updated_at: "2026-11-22T04:00:00.000Z" }),
+      ]),
+      snapshot([
+        task(A, "Remote edit", 0, { updated_at: "2026-11-22T03:00:00.000Z" }),
+        baseB,
+      ]),
+    );
+    expect(result.kind).toBe("semantic-conflict");
+    if (result.kind !== "semantic-conflict") return;
+    expect(result.conflicts).toMatchObject([{
+      kind: "task",
+      task_id: A,
+    }]);
+  });
+
   it("groups recurrence reassociation and connected Tasks into one family conflict", () => {
     const series1 = recurrence(S1);
     const series2 = recurrence(S2, {

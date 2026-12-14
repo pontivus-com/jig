@@ -28,6 +28,7 @@ import {
   writeTree,
 } from "isomorphic-git";
 import {
+  portableSnapshotsEqual,
   serializeSnapshot,
   SnapshotDatasetMismatchError,
   validateSnapshot,
@@ -72,6 +73,13 @@ export class AndroidGitAdapterError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "AndroidGitAdapterError";
+  }
+}
+
+export class AndroidPortableHeadRaceError extends AndroidGitAdapterError {
+  constructor() {
+    super("Android jig-data head changed before export; retry required");
+    this.name = "AndroidPortableHeadRaceError";
   }
 }
 
@@ -394,6 +402,12 @@ export async function reopenAndroidPortableRepository(
   expectedDatasetId?: string,
 ): Promise<PortableSnapshot> {
   await assertDataBranch(effects);
+  await checkout({
+    fs: effects.fs,
+    dir: effects.dir,
+    ref: ANDROID_DATA_BRANCH,
+    force: true,
+  });
   return readAndroidPortableSnapshot(
     effects,
     expectedDatasetId,
@@ -779,9 +793,7 @@ export async function compareAndSetAndroidPortableHead(
   validateAndroidObjectId(candidateHead, "candidateHead");
   const current = await androidPortableHead(effects);
   if (current !== expectedLocalHead) {
-    throw new AndroidGitAdapterError(
-      "Android jig-data head changed concurrently; retry required",
-    );
+    throw new AndroidPortableHeadRaceError();
   }
   await writeRef({
     fs: effects.fs,
@@ -939,6 +951,58 @@ export async function commitAndroidPortableSnapshot(
 
   await trackedPortablePaths(effects);
   return oid;
+}
+
+export async function writeGuardedAndroidPortableSnapshot(
+  effects: AndroidGitEffects,
+  snapshot: PortableSnapshot,
+  revision: number,
+  expectedHead: string,
+): Promise<string> {
+  if (!Number.isInteger(revision) || revision < 0) {
+    throw new AndroidGitAdapterError(
+      "Portable snapshot revision must be a non-negative integer",
+    );
+  }
+  validateAndroidObjectId(expectedHead, "expected local head");
+  if ((await androidPortableHead(effects)) !== expectedHead) {
+    throw new AndroidPortableHeadRaceError();
+  }
+  const current = await readAndroidSnapshotAtOid(
+    effects,
+    expectedHead,
+    snapshot.dataset_id,
+  );
+  if (portableSnapshotsEqual(current, snapshot)) {
+    if ((await androidPortableHead(effects)) !== expectedHead) {
+      throw new AndroidPortableHeadRaceError();
+    }
+    return expectedHead;
+  }
+  const tree = await writeAndroidRecoveryTree(effects, snapshot);
+  const identity = {
+    name: "Jig",
+    email: "jig@local.invalid",
+    timestamp: Math.floor(Date.now() / 1000),
+    timezoneOffset: 0,
+  };
+  const candidate = await writeCommit({
+    fs: effects.fs,
+    dir: effects.dir,
+    commit: {
+      message: `Jig snapshot revision ${revision}\n`,
+      tree,
+      parent: [expectedHead],
+      author: identity,
+      committer: identity,
+    },
+  });
+  await compareAndSetAndroidPortableHead(
+    effects,
+    expectedHead,
+    candidate,
+  );
+  return candidate;
 }
 
 export async function androidSynchronizationRemote(
