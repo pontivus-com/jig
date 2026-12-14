@@ -52,7 +52,6 @@ import {
   pushAndroidPortableRepository,
   readAndroidRecoveryCandidateHead,
   readAndroidSnapshotAtOid,
-  reopenAndroidPortableRepository,
   uniqueAndroidRecoveryMergeBase,
   writeAndroidRecoveryCandidate,
   type AndroidGitEffects,
@@ -312,16 +311,23 @@ export function createAndroidSyncController(
     return current;
   };
 
+  const readCurrentPortableSnapshot = async (
+    datasetId: string,
+  ): Promise<Readonly<{
+    head: string;
+    snapshot: PortableSnapshot;
+  }>> => {
+    const head = await androidPortableHead(effects);
+    return {
+      head,
+      snapshot: await readAndroidSnapshotAtOid(effects, head, datasetId),
+    };
+  };
+
   const reconcileLocalSnapshot = (): Promise<void> =>
     reconcilePersistedPortableSnapshot(
       database,
-      async (datasetId) => ({
-        head: await androidPortableHead(effects),
-        snapshot: await reopenAndroidPortableRepository(
-          effects,
-          datasetId,
-        ),
-      }),
+      readCurrentPortableSnapshot,
     );
 
   const exportCurrent = async (observedHead?: string): Promise<void> => {
@@ -412,19 +418,6 @@ export function createAndroidSyncController(
     };
     return setRemoteState("sync-issue");
   };
-
-  const readCurrentPortableSnapshot = async (
-    datasetId: string,
-  ): Promise<Readonly<{
-    head: string;
-    snapshot: PortableSnapshot;
-  }>> => ({
-    head: await androidPortableHead(effects),
-    snapshot: await reopenAndroidPortableRepository(
-      effects,
-      datasetId,
-    ),
-  });
 
   const resumeInterruptedRecovery = async (): Promise<
     RepositorySynchronizationStatus | null

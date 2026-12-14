@@ -1016,9 +1016,26 @@ describe("Android Git smart-HTTP feasibility", () => {
         baseHead,
       );
       expect(await synchronizationPending(db)).toBe(true);
+      const guardedPort = {
+        ...filesystemPort,
+        writeFile: async (
+          options: Parameters<typeof filesystemPort.writeFile>[0],
+        ): ReturnType<typeof filesystemPort.writeFile> => {
+          if (
+            options.path === "repository/format.json" ||
+            options.path.startsWith("repository/tasks/") ||
+            options.path.startsWith("repository/recurrences/")
+          ) {
+            throw new Error(
+              "Restart reconciliation must not rewrite the portable worktree",
+            );
+          }
+          return filesystemPort.writeFile(options);
+        },
+      };
       const restartedEffects = {
         ...effects,
-        fs: createAndroidGitFilesystem(filesystemPort),
+        fs: createAndroidGitFilesystem(guardedPort),
       };
       const controller = createAndroidSyncController(db, restartedEffects, credential);
       try {

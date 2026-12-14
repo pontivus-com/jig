@@ -8,7 +8,7 @@ Target release: 1.1.3
 
 ### Fixed
 
-- **v1.1.3 Git synchronization:** Pending SQLite work now exports once against the exact observed local `jig-data` head before either client classifies a safe remote fast-forward or related divergence. Linux and Android reobserve the heads, then use the existing validated recovery or in-app conflict resolver. Guarded ref moves preserve concurrent local changes, and interrupted exports resume without duplicate commits; unsafe remote states still stop without a push.
+- **v1.1.3 Git synchronization:** Pending SQLite work now exports once against the exact observed local `jig-data` head before either client classifies a safe remote fast-forward or related divergence. Linux and Android reobserve the heads, then use the existing validated recovery or in-app conflict resolver. Android restart reconciliation reads the authoritative Jig commit directly instead of replaying a full private worktree checkout. Guarded ref moves preserve concurrent local changes, and interrupted exports resume without duplicate commits; unsafe remote states still stop without a push.
 
 ### Changed
 
